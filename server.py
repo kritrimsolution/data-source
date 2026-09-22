@@ -249,6 +249,25 @@ async def get_snapshot(limit: int = Query(default=100, ge=1, le=500)):
         "records": recent_records[-limit:]
     })
 
+@app.get("/api/record")
+async def get_latest_record(mode: str = Query(default=None)):
+    """
+    Standard REST API endpoint returning a single real-time record.
+    Consumable by any website using standard HTTP GET fetch / axios:
+      const res = await fetch('http://localhost:8000/api/record?mode=market');
+      const data = await res.json();
+    """
+    req_mode = mode or stream_worker.mode
+    if req_mode not in GENERATORS and not str(req_mode).startswith("generator://"):
+        req_mode = "market"
+    elif str(req_mode).startswith("generator://"):
+        req_mode = str(req_mode).replace("generator://", "").strip("/") or "market"
+
+    gen = get_generator(req_mode, interval=0.05)
+    async for rec in gen:
+        return JSONResponse(rec)
+
+
 @app.get("/api/endpoints")
 async def get_endpoints(request: Request):
     """

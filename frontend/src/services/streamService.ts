@@ -696,8 +696,9 @@ function minSec(sec: number): number {
 
 export const streamService = new StreamService();
 
-export function getExternalStreamUrl(mode: string = 'market', protocol: 'sse' | 'ws' = 'sse', interval: number = 1.0): string {
+export function getExternalStreamUrl(mode: string = 'market', protocol: 'sse' | 'ws' | 'rest' = 'sse', interval: number = 1.0): string {
   if (typeof window === 'undefined') {
+    if (protocol === 'rest') return `http://localhost:8000/api/snapshot?limit=1&mode=${mode}`;
     return protocol === 'sse' 
       ? `http://localhost:8000/api/stream/sse?mode=${mode}&interval=${interval}` 
       : `ws://localhost:8000/ws/feed?mode=${mode}&interval=${interval}`;
@@ -708,7 +709,10 @@ export function getExternalStreamUrl(mode: string = 'market', protocol: 'sse' | 
     ? `${window.location.hostname}:8000`
     : window.location.host;
 
-  if (protocol === 'sse') {
+  if (protocol === 'rest') {
+    const httpScheme = isHttps ? 'https' : 'http';
+    return `${httpScheme}://${host}/api/snapshot?limit=1&mode=${mode}`;
+  } else if (protocol === 'sse') {
     const httpScheme = isHttps ? 'https' : 'http';
     return `${httpScheme}://${host}/api/stream/sse?mode=${mode}&interval=${interval}`;
   } else {

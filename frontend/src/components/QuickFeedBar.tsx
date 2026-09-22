@@ -10,7 +10,7 @@ interface QuickFeedBarProps {
 }
 
 export const QuickFeedBar: React.FC<QuickFeedBarProps> = ({ mode, interval, onOpenModal }) => {
-  const [protocol, setProtocol] = useState<'sse' | 'ws'>('sse');
+  const [protocol, setProtocol] = useState<'sse' | 'ws' | 'rest'>('sse');
   const [copied, setCopied] = useState(false);
   const [showCode, setShowCode] = useState(false);
 
@@ -23,20 +23,32 @@ export const QuickFeedBar: React.FC<QuickFeedBarProps> = ({ mode, interval, onOp
   };
 
   const sampleSnippet = protocol === 'sse' 
-    ? `// Paste this in your other website's JavaScript:
+    ? `// 1. Server-Sent Events (SSE) Stream (Native Browser JS):
 const stream = new EventSource("${streamUrl}");
 
 stream.onmessage = (event) => {
   const data = JSON.parse(event.data);
-  console.log("Real-time ${mode} data:", data);
+  console.log("Real-time ${mode} stream:", data);
 };`
-    : `// Paste this in your other website's JavaScript:
+    : protocol === 'ws'
+    ? `// 2. WebSocket Live Feed:
 const socket = new WebSocket("${streamUrl}");
 
 socket.onmessage = (event) => {
   const msg = JSON.parse(event.data);
-  console.log("Real-time ${mode} data:", msg.data);
-};`;
+  console.log("Real-time ${mode} feed:", msg.data);
+};`
+    : `// 3. Standard REST API (HTTP GET with fetch / axios):
+async function getLatestData() {
+  const res = await fetch("${streamUrl}");
+  const data = await res.json();
+  const latest = data.records ? data.records[0] : data;
+  console.log("REST API data:", latest);
+}
+
+// Fetch on demand, or poll every 2 seconds:
+getLatestData();
+setInterval(getLatestData, 2000);`;
 
   return (
     <div className="bw-card" style={{
@@ -91,7 +103,7 @@ socket.onmessage = (event) => {
               style={{ fontSize: '0.7rem', padding: '0.2rem 0.55rem' }}
               title="Server-Sent Events: Works natively in all browser JS without any library"
             >
-              SSE (Recommended)
+              SSE Stream
             </button>
             <button
               className={`tab-btn ${protocol === 'ws' ? 'active' : ''}`}
@@ -101,6 +113,14 @@ socket.onmessage = (event) => {
             >
               WebSocket
             </button>
+            <button
+              className={`tab-btn ${protocol === 'rest' ? 'active' : ''}`}
+              onClick={() => setProtocol('rest')}
+              style={{ fontSize: '0.7rem', padding: '0.2rem 0.55rem' }}
+              title="Standard REST API endpoint (Fetch on demand)"
+            >
+              REST API
+            </button>
           </div>
 
           <button
@@ -109,7 +129,7 @@ socket.onmessage = (event) => {
             style={{ fontSize: '0.725rem', padding: '0.25rem 0.6rem', gap: 4 }}
           >
             <Code2 size={12} />
-            <span>{showCode ? 'Hide Code' : 'View JS Snippet'}</span>
+            <span>{showCode ? 'Hide Code' : 'View Code'}</span>
             {showCode ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
           </button>
 
