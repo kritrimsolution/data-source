@@ -695,3 +695,24 @@ function minSec(sec: number): number {
 }
 
 export const streamService = new StreamService();
+
+export function getExternalStreamUrl(mode: string = 'market', protocol: 'sse' | 'ws' = 'sse', interval: number = 1.0): string {
+  if (typeof window === 'undefined') {
+    return protocol === 'sse' 
+      ? `http://localhost:8000/api/stream/sse?mode=${mode}&interval=${interval}` 
+      : `ws://localhost:8000/ws/feed?mode=${mode}&interval=${interval}`;
+  }
+
+  const isHttps = window.location.protocol === 'https:';
+  const host = window.location.port === '5173'
+    ? `${window.location.hostname}:8000`
+    : window.location.host;
+
+  if (protocol === 'sse') {
+    const httpScheme = isHttps ? 'https' : 'http';
+    return `${httpScheme}://${host}/api/stream/sse?mode=${mode}&interval=${interval}`;
+  } else {
+    const wsScheme = isHttps ? 'wss' : 'ws';
+    return `${wsScheme}://${host}/ws/feed?mode=${mode}&interval=${interval}`;
+  }
+}

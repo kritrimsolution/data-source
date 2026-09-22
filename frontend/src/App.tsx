@@ -21,6 +21,8 @@ import { RecordInspectorModal } from './components/RecordInspectorModal';
 import { StreamStandbyHero } from './components/StreamStandbyHero';
 import { ExternalStreamModal } from './components/ExternalStreamModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { QuickFeedBar } from './components/QuickFeedBar';
+
 
 export const App: React.FC = () => {
   const [theme, setTheme] = useState<ThemeMode>('dark');
@@ -276,6 +278,13 @@ export const App: React.FC = () => {
                 onStep={() => streamService.step()} 
               />
             )}
+
+            {/* Live Data Source Quick Feed Bar (Directly copyable link for external websites) */}
+            <QuickFeedBar 
+              mode={stats.mode} 
+              interval={stats.interval} 
+              onOpenModal={() => setIsExternalModalOpen(true)} 
+            />
 
             {/* Top Metric Strip: Telemetry KPI Cards */}
             <KpiGrid records={records} mode={stats.mode} />

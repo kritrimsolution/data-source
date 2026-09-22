@@ -22,11 +22,10 @@ import {
   Check,
   Keyboard,
   Globe,
-  Radio,
   Copy
 } from 'lucide-react';
 import type { StreamModeId, StreamStats, ThemeMode, ViewTab } from '../types';
-import { streamService, MODES_CONFIG } from '../services/streamService';
+import { streamService, MODES_CONFIG, getExternalStreamUrl } from '../services/streamService';
 
 interface HeaderProps {
   stats: StreamStats;
@@ -70,7 +69,10 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [isSourceMenuOpen, setIsSourceMenuOpen] = useState(false);
   const [copiedUri, setCopiedUri] = useState(false);
+  const [connectCopied, setConnectCopied] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const externalFeedUrl = getExternalStreamUrl(stats.mode, 'sse', stats.interval);
 
   const intervals = [
     { label: '50ms', value: 0.05 },
@@ -101,11 +103,19 @@ export const Header: React.FC<HeaderProps> = ({
     anomalyTypes: []
   };
 
-  const handleCopyUri = () => {
-    navigator.clipboard.writeText(stats.url);
+  const handleCopyExternalFeed = () => {
+    navigator.clipboard.writeText(externalFeedUrl);
     setCopiedUri(true);
-    setTimeout(() => setCopiedUri(false), 1500);
+    setTimeout(() => setCopiedUri(false), 1800);
   };
+
+  const handleConnectClick = () => {
+    navigator.clipboard.writeText(externalFeedUrl);
+    setConnectCopied(true);
+    setTimeout(() => setConnectCopied(false), 2200);
+    onOpenExternalModal();
+  };
+
 
   return (
     <header style={{
@@ -287,15 +297,20 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Connect to Website */}
+          {/* Connect to Website (Copies Link + Opens Modal) */}
           <button
-            className="bw-btn bw-btn-sm bw-btn-solid"
-            onClick={onOpenExternalModal}
-            title="Integrate live streaming feed into another website"
-            style={{ fontSize: '0.725rem', padding: '0.25rem 0.65rem', gap: '0.35rem' }}
+            className={`bw-btn bw-btn-sm ${connectCopied ? 'bw-btn-solid' : 'bw-btn-solid'}`}
+            onClick={handleConnectClick}
+            title="Click to copy live data stream link for other websites & open guide"
+            style={{ 
+              fontSize: '0.725rem', 
+              padding: '0.25rem 0.75rem', 
+              gap: '0.35rem',
+              fontWeight: 700
+            }}
           >
-            <Share2 size={11} />
-            <span>CONNECT</span>
+            {connectCopied ? <Check size={12} /> : <Share2 size={12} />}
+            <span>{connectCopied ? 'LINK COPIED!' : 'CONNECT'}</span>
           </button>
 
           {/* Shortcuts Guide Button */}
@@ -474,28 +489,30 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* Quick Active URI Pill */}
+          {/* Quick Active External Feed URL Pill */}
           <div style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '0.4rem',
-            padding: '0.25rem 0.6rem',
+            gap: '0.45rem',
+            padding: '0.25rem 0.65rem',
             backgroundColor: 'var(--bg-input)',
             border: '1px solid var(--border-subtle)',
-            borderRadius: 5,
+            borderRadius: 6,
             fontSize: '0.725rem'
           }}>
-            <Radio size={11} style={{ color: 'var(--text-muted)' }} />
-            <span className="mono" style={{ color: 'var(--text-secondary)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {stats.url}
+            <Globe size={12} style={{ color: 'var(--text-muted)' }} />
+            <span style={{ fontSize: '0.675rem', fontWeight: 700, color: 'var(--text-muted)' }}>FEED URL:</span>
+            <span className="mono" style={{ color: 'var(--text-primary)', maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+              {externalFeedUrl}
             </span>
             <button
-              onClick={handleCopyUri}
-              className="bw-btn bw-btn-icon"
-              style={{ padding: 2, border: 'none', background: 'transparent' }}
-              title="Copy Stream URL"
+              onClick={handleCopyExternalFeed}
+              className={`bw-btn bw-btn-sm ${copiedUri ? 'bw-btn-solid' : ''}`}
+              style={{ padding: '0.15rem 0.5rem', fontSize: '0.675rem', gap: 3, fontWeight: 700 }}
+              title="Copy live data stream URL to paste in your other website"
             >
-              {copiedUri ? <Check size={11} style={{ color: 'var(--text-primary)' }} /> : <Copy size={11} style={{ color: 'var(--text-muted)' }} />}
+              {copiedUri ? <Check size={11} /> : <Copy size={11} />}
+              <span>{copiedUri ? 'COPIED!' : 'COPY'}</span>
             </button>
             {onToggleUrlBar && (
               <button
@@ -504,14 +521,13 @@ export const Header: React.FC<HeaderProps> = ({
                 style={{ 
                   fontSize: '0.625rem', 
                   padding: '0.1rem 0.45rem', 
-                  marginLeft: 4, 
                   backgroundColor: showUrlBar ? 'var(--accent-solid)' : 'transparent',
                   color: showUrlBar ? 'var(--accent-inverted)' : 'var(--text-secondary)',
                   border: '1px solid var(--border-subtle)'
                 }}
                 title="Toggle Custom URL & Presets Connection Bar"
               >
-                {showUrlBar ? 'HIDE' : 'EDIT'}
+                {showUrlBar ? 'HIDE' : 'CONFIG'}
               </button>
             )}
           </div>
