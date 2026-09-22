@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: data-source-streaming-hub
+    runtime: python
+    buildCommand: "pip install -r requirements.txt && cd frontend && npm install && npm run build && cd .."
+    startCommand: "uvicorn server:app --host 0.0.0.0 --port $PORT"
+    envVars:
+      - key: PORT
+        value: 10000
