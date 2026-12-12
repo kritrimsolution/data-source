@@ -29,10 +29,23 @@ export const LiveWaveChart: React.FC<LiveWaveChartProps> = ({ records, mode }) =
     return Array.from(keys);
   }, [records]);
 
+  // Reset selected metrics when mode changes
+  useEffect(() => {
+    setSelectedMetrics([]);
+  }, [mode]);
+
   // Default metric selection based on mode
   useEffect(() => {
     if (availableMetrics.length > 0 && selectedMetrics.length === 0) {
-      if (mode === 'market' && availableMetrics.includes('price')) {
+      if (mode === 'shopify_orders' && availableMetrics.includes('total_price')) {
+        setSelectedMetrics(['total_price', 'processing_ms'].filter(m => availableMetrics.includes(m)));
+      } else if (mode === 'shopify_inventory' && availableMetrics.includes('available_qty')) {
+        setSelectedMetrics(['available_qty', 'margin_pct'].filter(m => availableMetrics.includes(m)));
+      } else if (mode === 'shopify_checkouts' && availableMetrics.includes('cart_value')) {
+        setSelectedMetrics(['cart_value', 'gateway_latency_ms'].filter(m => availableMetrics.includes(m)));
+      } else if (mode === 'ecommerce' && availableMetrics.includes('price')) {
+        setSelectedMetrics(['price', 'page_load_ms'].filter(m => availableMetrics.includes(m)));
+      } else if (mode === 'market' && availableMetrics.includes('price')) {
         setSelectedMetrics(['price', 'rsi']);
       } else if (mode === 'sensors' && availableMetrics.includes('value')) {
         setSelectedMetrics(['value']);
@@ -46,7 +59,7 @@ export const LiveWaveChart: React.FC<LiveWaveChartProps> = ({ records, mode }) =
         setSelectedMetrics([availableMetrics[0]]);
       }
     }
-  }, [availableMetrics, mode]);
+  }, [availableMetrics, mode, selectedMetrics.length]);
 
   // Filter records by time window
   const filteredRecords = useMemo(() => {

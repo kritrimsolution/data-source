@@ -1,20 +1,23 @@
 import React, { useState } from 'react';
-import { Copy, Check, Code2, Globe, Radio, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
+import { Copy, Check, Code2, Globe, Radio, ExternalLink, ChevronDown, ChevronUp, Send } from 'lucide-react';
 import type { StreamModeId } from '../types';
 import { getExternalStreamUrl } from '../services/streamService';
 
 interface QuickFeedBarProps {
   mode: StreamModeId;
+  modes?: StreamModeId[];
   interval: number;
   onOpenModal: () => void;
+  onOpenOutgoingLab?: () => void;
 }
 
-export const QuickFeedBar: React.FC<QuickFeedBarProps> = ({ mode, interval, onOpenModal }) => {
+export const QuickFeedBar: React.FC<QuickFeedBarProps> = ({ mode, modes, interval, onOpenModal, onOpenOutgoingLab }) => {
   const [protocol, setProtocol] = useState<'sse' | 'ws' | 'rest'>('sse');
   const [copied, setCopied] = useState(false);
   const [showCode, setShowCode] = useState(false);
 
-  const streamUrl = getExternalStreamUrl(mode, protocol, interval);
+  const activeModes = modes && modes.length > 0 ? modes : [mode];
+  const streamUrl = getExternalStreamUrl(activeModes, protocol, interval);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(streamUrl);
@@ -22,13 +25,15 @@ export const QuickFeedBar: React.FC<QuickFeedBarProps> = ({ mode, interval, onOp
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const labelStr = activeModes.join(' + ').toUpperCase();
+
   const sampleSnippet = protocol === 'sse' 
     ? `// 1. Server-Sent Events (SSE) Stream (Native Browser JS):
 const stream = new EventSource("${streamUrl}");
 
 stream.onmessage = (event) => {
   const data = JSON.parse(event.data);
-  console.log("Real-time ${mode} stream:", data);
+  console.log("Real-time [${labelStr}] stream:", data._source_mode, data);
 };`
     : protocol === 'ws'
     ? `// 2. WebSocket Live Feed:
@@ -36,14 +41,18 @@ const socket = new WebSocket("${streamUrl}");
 
 socket.onmessage = (event) => {
   const msg = JSON.parse(event.data);
-  console.log("Real-time ${mode} feed:", msg.data);
+  console.log("Real-time [${labelStr}] feed:", msg.mode, msg.data);
 };`
-    : `// 3. Standard REST API (HTTP GET with fetch / axios):
+    : `// 3. Standard MockAPI REST Endpoint (HTTP GET with fetch / axios):
 async function getLatestData() {
   const res = await fetch("${streamUrl}");
+  if (res.status === 429) {
+    const retryAfter = res.headers.get("Retry-After");
+    console.warn("Rate limited! Retry after:", retryAfter, "sec");
+    return;
+  }
   const data = await res.json();
-  const latest = data.records ? data.records[0] : data;
-  console.log("REST API data:", latest);
+  console.log("MockAPI records:", data.records || data);
 }
 
 // Fetch on demand, or poll every 2 seconds:
@@ -85,11 +94,16 @@ setInterval(getLatestData, 2000);`;
             <Globe size={14} />
           </div>
           <div>
-            <div style={{ fontSize: '0.8rem', fontWeight: 800, letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--text-primary)' }}>
-              LIVE DATA SOURCE FEED URL
+            <div style={{ fontSize: '0.8rem', fontWeight: 800, letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <span>LIVE DATA SOURCE FEED URL</span>
+              {activeModes.length > 1 && (
+                <span className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.625rem' }}>
+                  {activeModes.length} SOURCES COMBINED
+                </span>
+              )}
             </div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-              Paste this link into your other website to stream live <b>{mode.toUpperCase()}</b> data in real-time JSON format
+              Paste this link into your other website to consume live <b>{labelStr}</b> JSON data
             </div>
           </div>
         </div>
@@ -117,9 +131,9 @@ setInterval(getLatestData, 2000);`;
               className={`tab-btn ${protocol === 'rest' ? 'active' : ''}`}
               onClick={() => setProtocol('rest')}
               style={{ fontSize: '0.7rem', padding: '0.2rem 0.55rem' }}
-              title="Standard REST API endpoint (Fetch on demand)"
+              title="MockAPI REST endpoint (Fetch on demand)"
             >
-              REST API
+              REST MockAPI
             </button>
           </div>
 
@@ -142,6 +156,18 @@ setInterval(getLatestData, 2000);`;
             <ExternalLink size={12} />
             <span>Full Guide</span>
           </button>
+
+          {onOpenOutgoingLab && (
+            <button
+              className="bw-btn bw-btn-sm bw-btn-solid"
+              onClick={onOpenOutgoingLab}
+              style={{ fontSize: '0.725rem', padding: '0.25rem 0.65rem', gap: 4, fontWeight: 700 }}
+              title="Open Outgoing Push & Rate-Limit / Throttle Testing Lab"
+            >
+              <Send size={11} />
+              <span>Throttle &amp; Push Lab</span>
+            </button>
+          )}
         </div>
       </div>
 

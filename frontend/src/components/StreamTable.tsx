@@ -79,8 +79,13 @@ export const StreamTable: React.FC<StreamTableProps> = ({
 
   // Helper to extract a readable primary preview for compact mode
   const getPrimaryMetricPreview = (rec: StreamRecord) => {
+    if (rec.order_number && rec.total_price !== undefined) return `${rec.order_number}: $${Number(rec.total_price).toFixed(2)} (${rec.webhook_topic || 'order'})`;
+    if (rec.sku && rec.available_qty !== undefined) return `${rec.sku}: ${rec.available_qty} avail (${rec.stock_status || ''})`;
+    if (rec.checkout_token && rec.cart_value !== undefined) return `${rec.event_stage}: $${Number(rec.cart_value).toFixed(2)} (${rec.gateway || ''})`;
+    if (rec.event_type && rec.product_name) return `${rec.event_type}: ${rec.product_name} ($${rec.revenue || rec.price || 0})`;
     if (rec.ticker && rec.price !== undefined) return `${rec.ticker}: $${Number(rec.price).toFixed(2)}`;
     if (rec.device_id && rec.value !== undefined) return `${rec.device_id}: ${rec.value} ${rec.unit || ''}`;
+    if (rec.sensor_id && rec.value !== undefined) return `${rec.sensor_id}: ${rec.value} ${rec.unit || ''}`;
     if (rec.order_id && rec.revenue !== undefined) return `Order #${rec.order_id}: $${Number(rec.revenue).toFixed(2)}`;
     if (rec.bowler && rec.runs !== undefined) return `${rec.bowler} → ${rec.batsman}: ${rec.runs} runs`;
     if (rec.city && rec.temp_c !== undefined) return `${rec.city}: ${rec.temp_c}°C (${rec.condition || ''})`;
@@ -247,7 +252,12 @@ export const StreamTable: React.FC<StreamTableProps> = ({
                       <td className="mono" style={{ padding: '0.45rem 0.6rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap', fontSize: '0.7rem' }}>
                         {timeStr}
                       </td>
-                      <td style={{ padding: '0.45rem 0.6rem', fontWeight: 500, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 220 }}>
+                      <td style={{ padding: '0.45rem 0.6rem', fontWeight: 500, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 240 }}>
+                        {rec._source_mode && (
+                          <span className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.6rem', padding: '0.05rem 0.3rem', marginRight: 6 }}>
+                            {rec._source_mode}
+                          </span>
+                        )}
                         <span className="mono" style={{ fontSize: '0.725rem' }}>
                           {getPrimaryMetricPreview(rec)}
                         </span>

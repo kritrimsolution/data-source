@@ -20,6 +20,7 @@ interface ExternalStreamModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentMode: StreamModeId;
+  currentModes?: StreamModeId[];
 }
 
 type StreamProtocol = 'sse' | 'ws' | 'rest';
@@ -28,9 +29,12 @@ type CodeLanguage = 'js' | 'react' | 'python' | 'curl';
 export const ExternalStreamModal: React.FC<ExternalStreamModalProps> = ({
   isOpen,
   onClose,
-  currentMode
+  currentMode,
+  currentModes
 }) => {
-  const [selectedMode, setSelectedMode] = useState<StreamModeId>(currentMode);
+  const [selectedModes, setSelectedModes] = useState<StreamModeId[]>(
+    currentModes && currentModes.length > 0 ? currentModes : [currentMode]
+  );
   const [protocol, setProtocol] = useState<StreamProtocol>('sse');
   const [interval, setInterval] = useState<number>(1.0);
   const [copied, setCopied] = useState<boolean>(false);
@@ -45,9 +49,9 @@ export const ExternalStreamModal: React.FC<ExternalStreamModalProps> = ({
   // Sync mode if changed externally
   useEffect(() => {
     if (isOpen) {
-      setSelectedMode(currentMode);
+      setSelectedModes(currentModes && currentModes.length > 0 ? currentModes : [currentMode]);
     }
-  }, [isOpen, currentMode]);
+  }, [isOpen, currentMode, currentModes]);
 
   // Cleanup testing streams on modal close
   useEffect(() => {
@@ -83,16 +87,31 @@ export const ExternalStreamModal: React.FC<ExternalStreamModalProps> = ({
     };
   }, [customHost]);
 
+  const joinedModes = selectedModes.filter(m => m !== 'custom').join(',') || 'market';
+  const isMulti = selectedModes.length > 1;
+  const selectedModeLabel = joinedModes;
+
   // Compute final generated URL
   const generatedUrl = useMemo(() => {
+    const modeQuery = isMulti ? `modes=${joinedModes}` : `mode=${joinedModes}`;
     if (protocol === 'sse') {
-      return `${hostInfo.httpBase}/api/stream/sse?mode=${selectedMode}&interval=${interval}`;
+      return `${hostInfo.httpBase}/api/stream/sse?${modeQuery}&interval=${interval}`;
     } else if (protocol === 'ws') {
-      return `${hostInfo.wsBase}/ws/feed?mode=${selectedMode}&interval=${interval}`;
+      return `${hostInfo.wsBase}/ws/feed?${modeQuery}&interval=${interval}`;
     } else {
-      return `${hostInfo.httpBase}/api/snapshot?limit=50`;
+      return `${hostInfo.httpBase}/api/mock/${joinedModes}?count=10`;
     }
-  }, [protocol, selectedMode, interval, hostInfo]);
+  }, [protocol, joinedModes, isMulti, interval, hostInfo]);
+
+  const toggleMode = (id: StreamModeId) => {
+    stopTesting();
+    setSelectedModes(prev => {
+      if (prev.includes(id)) {
+        return prev.length > 1 ? prev.filter(m => m !== id) : prev;
+      }
+      return [...prev, id];
+    });
+  };
 
   // Handle Copy to Clipboard
   const handleCopy = () => {
@@ -102,14 +121,24 @@ export const ExternalStreamModal: React.FC<ExternalStreamModalProps> = ({
   };
 
   // Test live connection directly inside modal
-  const startTesting = () => {
+  const startTesting = async () => {
     stopTesting();
     setTestFrames([]);
     setTestCount(0);
     setIsTesting(true);
 
-    if (protocol === 'sse' || protocol === 'rest') {
-      // Connect using native browser EventSource
+    if (protocol === 'rest') {
+      try {
+        const res = await fetch(generatedUrl);
+        const data = await res.json();
+        const list = Array.isArray(data.records) ? data.records : [data];
+        setTestFrames(list.slice(0, 15));
+        setTestCount(list.length);
+      } catch (e) {
+        console.error('Failed to test REST MockAPI:', e);
+      }
+      setIsTesting(false);
+    } else if (protocol === 'sse') {
       const es = new EventSource(generatedUrl);
       eventSourceRef.current = es;
 
@@ -237,7 +266,7 @@ export function LiveDataSourceWidget() {
 
   return (
     <div style={{ padding: '1rem', border: '1px solid #333', borderRadius: 8 }}>
-      <h3>Live Data Source (${selectedMode.toUpperCase()})</h3>
+      <h3>Live Data Source (${selectedModeLabel.toUpperCase()})</h3>
       <p>Records Received: <strong>{recordCount}</strong></p>
       <pre>{JSON.stringify(latestRecord, null, 2)}</pre>
     </div>
@@ -286,12 +315,12 @@ curl -N "${generatedUrl}"`;
     } else {
       return `curl -s "${generatedUrl}"`;
     }
-  }, [codeLang, protocol, generatedUrl, selectedMode]);
+  }, [codeLang, protocol, generatedUrl, selectedModeLabel]);
 
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div 
         className="modal-content bw-card" 
         onClick={(e) => e.stopPropagation()}
@@ -366,31 +395,28 @@ curl -N "${generatedUrl}"`;
             borderRadius: 8,
             border: '1px solid var(--border-subtle)'
           }}>
-            {/* 1. Data Source Selection */}
-            <div>
+            {/* 1. Data Source Selection (Single or Multiple) */}
+            <div style={{ gridColumn: '1 / -1' }}>
               <label style={{ fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', display: 'block', marginBottom: '0.4rem' }}>
-                1. Select Data Stream Mode:
+                1. Select 1 or Multiple Data Sources ({selectedModes.length} selected):
               </label>
-              <select
-                value={selectedMode}
-                onChange={(e) => setSelectedMode(e.target.value as StreamModeId)}
-                style={{
-                  width: '100%',
-                  padding: '0.45rem 0.65rem',
-                  backgroundColor: 'var(--bg-input)',
-                  border: '1px solid var(--border-subtle)',
-                  borderRadius: 6,
-                  color: 'var(--text-primary)',
-                  fontSize: '0.8rem',
-                  outline: 'none'
-                }}
-              >
-                {MODES_CONFIG.map(m => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.category})
-                  </option>
-                ))}
-              </select>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                {MODES_CONFIG.map(m => {
+                  const active = selectedModes.includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => toggleMode(m.id)}
+                      className={`bw-btn bw-btn-sm ${active ? 'bw-btn-solid' : ''}`}
+                      style={{ fontSize: '0.7rem', padding: '0.25rem 0.55rem' }}
+                    >
+                      <span>{active ? '✓' : '+'}</span>
+                      <span>{m.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* 2. Protocol Selection */}
@@ -557,6 +583,47 @@ curl -N "${generatedUrl}"`;
                 </button>
               )}
             </div>
+
+            {selectedModes.length > 1 && (
+              <div style={{ marginTop: 6, paddingTop: 8, borderTop: '1px dashed var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <span style={{ fontSize: '0.675rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                  SEPARATE PER-DATASOURCE URLS:
+                </span>
+                {selectedModes.map(m => {
+                  const singleUrl = protocol === 'sse'
+                    ? `${hostInfo.httpBase}/api/stream/sse?mode=${m}&interval=${interval}`
+                    : protocol === 'ws'
+                    ? `${hostInfo.wsBase}/ws/feed?mode=${m}&interval=${interval}`
+                    : `${hostInfo.httpBase}/api/mock/${m}?count=10`;
+                  return (
+                    <div key={m} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="bw-badge bw-badge-outline mono" style={{ minWidth: 130, justifyContent: 'center', fontSize: '0.625rem' }}>{m}</span>
+                      <input
+                        type="text"
+                        readOnly
+                        value={singleUrl}
+                        className="mono"
+                        onClick={(e) => (e.target as HTMLInputElement).select()}
+                        style={{ flex: 1, padding: '0.25rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 4, color: 'var(--text-secondary)', fontSize: '0.7rem' }}
+                      />
+                      <button
+                        type="button"
+                        className="bw-btn bw-btn-sm"
+                        onClick={() => {
+                          navigator.clipboard.writeText(singleUrl);
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1800);
+                        }}
+                        style={{ fontSize: '0.65rem', padding: '0.2rem 0.5rem' }}
+                      >
+                        <Copy size={11} />
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Live In-Modal Test Stream Terminal (shows if testing is active or has frames) */}
@@ -717,7 +784,7 @@ curl -N "${generatedUrl}"`;
           backgroundColor: 'var(--bg-surface)'
         }}>
           <div style={{ fontSize: '0.725rem', color: 'var(--text-muted)' }}>
-            Protocol: <strong>{protocol.toUpperCase()}</strong> | Mode: <strong>{selectedMode}</strong> | Interval: <strong>{interval}s</strong>
+            Protocol: <strong>{protocol.toUpperCase()}</strong> | Modes: <strong>{selectedModeLabel}</strong> | Interval: <strong>{interval}s</strong>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <button className="bw-btn" onClick={onClose} style={{ fontSize: '0.8rem' }}>

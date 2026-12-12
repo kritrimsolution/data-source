@@ -5,6 +5,7 @@ import type { StreamRecord, StreamModeId } from '../types';
 interface KpiGridProps {
   records: StreamRecord[];
   mode: StreamModeId;
+  modes?: StreamModeId[];
 }
 
 interface KpiItem {
@@ -68,14 +69,149 @@ const Sparkline: React.FC<{ data: number[]; height?: number; isPositive?: boolea
   );
 };
 
-export const KpiGrid: React.FC<KpiGridProps> = ({ records, mode }) => {
+export const KpiGrid: React.FC<KpiGridProps> = ({ records, mode, modes }) => {
   if (!records || records.length === 0) return null;
 
   const latest = records[records.length - 1] || {};
   const prev = records.length > 1 ? records[records.length - 2] : latest;
+  const activeModes = modes && modes.length > 1 ? modes : null;
 
   const computeKpis = (): KpiItem[] => {
+    if (activeModes) {
+      return activeModes.slice(0, 4).map(m => {
+        const subset = records.filter(r => (r._source_mode || mode) === m);
+        const lastRec = subset[subset.length - 1] || {};
+        const numericKey = Object.keys(lastRec).find(k => !k.startsWith('_') && k !== 'tick' && typeof lastRec[k] === 'number');
+        const val = numericKey ? lastRec[numericKey] : subset.length;
+        const spark = numericKey ? subset.slice(-20).map(r => Number(r[numericKey] || 0)) : subset.slice(-20).map((_, idx) => idx + 1);
+        return {
+          id: m,
+          label: `${m.toUpperCase()} (${subset.length} REC)`,
+          value: typeof val === 'number' ? Number(val).toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(val ?? '--'),
+          subValue: numericKey ? `Latest ${numericKey}` : 'Live multi-stream feed',
+          status: lastRec._anomaly_injected ? 'critical' : 'normal',
+          sparkline: spark,
+        };
+      });
+    }
+
     switch (mode) {
+      case 'shopify_orders': {
+        const totals = records.map(r => Number(r.total_price || 0));
+        const gmv = totals.reduce((a, b) => a + b, 0);
+        const procs = records.map(r => Number(r.processing_ms || 0));
+        return [
+          {
+            id: 'gmv',
+            label: 'SHOPIFY GMV (STREAM)',
+            value: `$${gmv.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+            subValue: `Last: ${latest.order_number || '#SHP'} ($${Number(latest.total_price || 0).toFixed(2)})`,
+            sparkline: totals.slice(-25),
+          },
+          {
+            id: 'topic',
+            label: 'WEBHOOK TOPIC',
+            value: String(latest.webhook_topic || 'orders/create').toUpperCase(),
+            subValue: `${latest.shop_domain || 'shopify'} • ${latest.financial_status || 'paid'}`,
+            status: latest.risk_level === 'high' ? 'critical' : 'normal',
+            sparkline: totals.slice(-25),
+          },
+          {
+            id: 'items',
+            label: 'LINE ITEMS / GATEWAY',
+            value: `${latest.line_items_count || 1} items`,
+            subValue: `${latest.payment_gateway || 'shopify_payments'} • ${latest.customer_tier || 'Repeat'}`,
+            sparkline: records.map(r => Number(r.line_items_count || 1)).slice(-25),
+          },
+          {
+            id: 'proc',
+            label: 'WEBHOOK PROCESSING',
+            value: `${latest.processing_ms || 75}`,
+            unit: 'ms',
+            subValue: `Risk: ${String(latest.risk_level || 'low').toUpperCase()}`,
+            status: (latest.processing_ms || 0) > 350 ? 'warning' : 'normal',
+            sparkline: procs.slice(-25),
+          },
+        ];
+      }
+
+      case 'shopify_inventory': {
+        const avails = records.map(r => Number(r.available_qty || 0));
+        const margins = records.map(r => Number(r.margin_pct || 0));
+        return [
+          {
+            id: 'avail',
+            label: `${latest.sku || 'SKU'} AVAILABLE`,
+            value: Number(latest.available_qty ?? 0),
+            unit: 'units',
+            subValue: `${latest.warehouse_location || 'US-East'} • ${latest.stock_status || 'IN_STOCK'}`,
+            status: latest.stock_status === 'OUT_OF_STOCK' ? 'critical' : latest.stock_status === 'LOW_STOCK' ? 'warning' : 'normal',
+            sparkline: avails.slice(-25),
+          },
+          {
+            id: 'committed',
+            label: 'COMMITTED / INCOMING',
+            value: `${latest.committed_qty ?? 0} / ${latest.incoming_qty ?? 0}`,
+            subValue: latest.product_title || 'Catalog Item',
+            sparkline: records.map(r => Number(r.committed_qty || 0)).slice(-25),
+          },
+          {
+            id: 'margin',
+            label: 'GROSS MARGIN',
+            value: `${Number(latest.margin_pct ?? 50).toFixed(1)}`,
+            unit: '%',
+            subValue: `Price: $${Number(latest.unit_price || 0).toFixed(2)}`,
+            status: Number(latest.margin_pct ?? 50) < 0 ? 'critical' : 'normal',
+            sparkline: margins.slice(-25),
+          },
+          {
+            id: 'sync',
+            label: 'INVENTORY SYNC LATENCY',
+            value: `${latest.sync_latency_ms || 42}`,
+            unit: 'ms',
+            subValue: `Vendor: ${latest.vendor || 'Shopify'}`,
+            sparkline: records.map(r => Number(r.sync_latency_ms || 40)).slice(-25),
+          },
+        ];
+      }
+
+      case 'shopify_checkouts': {
+        const vals = records.map(r => Number(r.cart_value || 0));
+        const lats = records.map(r => Number(r.gateway_latency_ms || 180));
+        return [
+          {
+            id: 'cart',
+            label: 'CHECKOUT CART VALUE',
+            value: `$${Number(latest.cart_value || 0).toFixed(2)}`,
+            subValue: `${latest.items_count || 1} items • ${latest.currency || 'USD'}`,
+            sparkline: vals.slice(-25),
+          },
+          {
+            id: 'stage',
+            label: 'FUNNEL STAGE',
+            value: String(latest.event_stage || 'cart_created').toUpperCase(),
+            subValue: latest.abandoned_reason ? `Reason: ${latest.abandoned_reason}` : `Payment: ${latest.payment_status || 'pending'}`,
+            status: latest.payment_status === 'timeout' || latest.event_stage === 'refund_issued' ? 'critical' : 'normal',
+            sparkline: vals.slice(-25),
+          },
+          {
+            id: 'gw_lat',
+            label: 'GATEWAY LATENCY',
+            value: `${latest.gateway_latency_ms || 180}`,
+            unit: 'ms',
+            subValue: `Gateway: ${latest.gateway || 'shopify_payments'}`,
+            status: Number(latest.gateway_latency_ms || 0) > 1000 ? 'critical' : 'normal',
+            sparkline: lats.slice(-25),
+          },
+          {
+            id: 'os',
+            label: 'DEVICE / COUNTRY',
+            value: `${latest.device_os || 'iOS'} / ${latest.country || 'US'}`,
+            subValue: latest.is_recovered ? 'Recovered Cart' : `Discount: $${latest.discount_applied || 0}`,
+            sparkline: lats.slice(-25),
+          },
+        ];
+      }
       case 'market': {
         const prices = records.filter(r => r.price !== undefined).map(r => Number(r.price));
         const volumes = records.filter(r => r.volume !== undefined).map(r => Number(r.volume));

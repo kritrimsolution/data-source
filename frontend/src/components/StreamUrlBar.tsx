@@ -12,6 +12,11 @@ interface StreamUrlBarProps {
 }
 
 const PRESET_SOURCES = [
+  { label: 'Shopify Stack (Orders + Inventory + Checkouts)', url: 'generator://shopify_orders,shopify_inventory,shopify_checkouts' },
+  { label: 'All Commerce (Shopify + E-Commerce)', url: 'generator://shopify_orders,shopify_inventory,shopify_checkouts,ecommerce' },
+  { label: 'Shopify Orders & Webhooks', url: 'generator://shopify_orders' },
+  { label: 'Shopify Inventory & SKUs', url: 'generator://shopify_inventory' },
+  { label: 'Shopify Checkouts & Refunds', url: 'generator://shopify_checkouts' },
   { label: 'Market Simulator (STOCKS)', url: 'generator://market' },
   { label: 'IoT Sensor Grid (FACTORY)', url: 'generator://sensors' },
   { label: 'E-Commerce Events (RETAIL)', url: 'generator://ecommerce' },

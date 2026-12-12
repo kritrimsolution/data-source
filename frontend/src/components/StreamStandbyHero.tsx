@@ -10,7 +10,11 @@ import {
   Share2, 
   ShieldAlert, 
   HeartPulse,
-  SlidersHorizontal
+  SlidersHorizontal,
+  ShoppingBag,
+  Package,
+  CreditCard,
+  Layers
 } from 'lucide-react';
 import type { StreamStats, ModeMeta } from '../types';
 import { streamService, MODES_CONFIG } from '../services/streamService';
@@ -25,6 +29,10 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   TrendingUp: <TrendingUp size={20} />,
   Cpu: <Cpu size={20} />,
   ShoppingCart: <ShoppingCart size={20} />,
+  ShoppingBag: <ShoppingBag size={20} />,
+  Package: <Package size={20} />,
+  CreditCard: <CreditCard size={20} />,
+  Layers: <Layers size={20} />,
   Activity: <Activity size={20} />,
   CloudRain: <CloudRain size={20} />,
   Share2: <Share2 size={20} />,
@@ -33,15 +41,26 @@ const ICON_MAP: Record<string, React.ReactNode> = {
 };
 
 export const StreamStandbyHero: React.FC<StreamStandbyHeroProps> = ({ stats, onStart, onStep }) => {
-  const currentModeMeta: ModeMeta = MODES_CONFIG.find(m => m.id === stats.mode) || {
-    id: stats.mode,
-    name: stats.mode.toUpperCase(),
-    description: `Real-time data source streaming from ${stats.url}`,
-    category: 'Universal Connector',
-    icon: 'Activity',
-    keyMetrics: ['value', 'status', 'tick'],
-    anomalyTypes: ['anomaly_deviation']
-  };
+  const isMulti = stats.modes && stats.modes.length > 1;
+  const currentModeMeta: ModeMeta = isMulti
+    ? {
+        id: stats.mode,
+        name: `Multi-Source Stream (${stats.modes.length} Active)`,
+        description: `Simultaneously multiplexing: ${stats.modes.join(', ')}`,
+        category: 'Multi-Source',
+        icon: 'Layers',
+        keyMetrics: [],
+        anomalyTypes: []
+      }
+    : MODES_CONFIG.find(m => m.id === stats.mode) || {
+        id: stats.mode,
+        name: stats.mode.toUpperCase(),
+        description: `Real-time data source streaming from ${stats.url}`,
+        category: 'Universal Connector',
+        icon: 'Activity',
+        keyMetrics: ['value', 'status', 'tick'],
+        anomalyTypes: ['anomaly_deviation']
+      };
 
   const intervals = [
     { label: '50ms', value: 0.05 },

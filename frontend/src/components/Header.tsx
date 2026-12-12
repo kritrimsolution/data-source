@@ -22,7 +22,11 @@ import {
   Check,
   Keyboard,
   Globe,
-  Copy
+  Copy,
+  ShoppingBag,
+  Package,
+  CreditCard,
+  Send
 } from 'lucide-react';
 import type { StreamModeId, StreamStats, ThemeMode, ViewTab } from '../types';
 import { streamService, MODES_CONFIG, getExternalStreamUrl } from '../services/streamService';
@@ -34,18 +38,23 @@ interface HeaderProps {
   activeTab: ViewTab;
   onSelectTab: (tab: ViewTab) => void;
   onSelectMode: (mode: StreamModeId) => void;
+  onSelectModes: (modes: StreamModeId[]) => void;
   onResetBuffer: () => void;
   onExport: (format: 'json' | 'csv' | 'ndjson') => void;
   onOpenExternalModal: () => void;
   onOpenShortcuts: () => void;
   showUrlBar?: boolean;
   onToggleUrlBar?: () => void;
+  outboundRunning?: boolean;
 }
 
 const ICON_MAP: Record<string, React.ReactNode> = {
   TrendingUp: <TrendingUp size={14} />,
   Cpu: <Cpu size={14} />,
   ShoppingCart: <ShoppingCart size={14} />,
+  ShoppingBag: <ShoppingBag size={14} />,
+  Package: <Package size={14} />,
+  CreditCard: <CreditCard size={14} />,
   Activity: <Activity size={14} />,
   CloudRain: <CloudRain size={14} />,
   Share2: <Share2 size={14} />,
@@ -60,19 +69,23 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onSelectTab,
   onSelectMode,
+  onSelectModes,
   onResetBuffer,
   onExport,
   onOpenExternalModal,
   onOpenShortcuts,
   showUrlBar,
-  onToggleUrlBar
+  onToggleUrlBar,
+  outboundRunning = false
 }) => {
   const [isSourceMenuOpen, setIsSourceMenuOpen] = useState(false);
   const [copiedUri, setCopiedUri] = useState(false);
   const [connectCopied, setConnectCopied] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
-  const externalFeedUrl = getExternalStreamUrl(stats.mode, 'sse', stats.interval);
+  const activeModes = stats.modes && stats.modes.length > 0 ? stats.modes : [stats.mode];
+  const isMulti = activeModes.length > 1;
+  const externalFeedUrl = getExternalStreamUrl(activeModes, 'sse', stats.interval);
 
   const intervals = [
     { label: '50ms', value: 0.05 },
@@ -93,14 +106,33 @@ export const Header: React.FC<HeaderProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const currentModeInfo = MODES_CONFIG.find(m => m.id === stats.mode) || {
-    id: stats.mode,
-    name: stats.mode.toUpperCase(),
-    description: stats.url,
-    category: 'Universal Stream',
-    icon: 'Activity',
-    keyMetrics: [],
-    anomalyTypes: []
+  const currentModeInfo = isMulti
+    ? {
+        id: stats.mode,
+        name: `${activeModes.length} SOURCES ACTIVE`,
+        description: activeModes.join(', '),
+        category: 'Multi-Stream',
+        icon: 'Layers',
+        keyMetrics: [],
+        anomalyTypes: []
+      }
+    : MODES_CONFIG.find(m => m.id === activeModes[0]) || {
+        id: stats.mode,
+        name: stats.mode.toUpperCase(),
+        description: stats.url,
+        category: 'Universal Stream',
+        icon: 'Activity',
+        keyMetrics: [],
+        anomalyTypes: []
+      };
+
+  const toggleMultiMode = (e: React.MouseEvent, modeId: StreamModeId) => {
+    e.stopPropagation();
+    const exists = activeModes.includes(modeId);
+    const next = exists
+      ? (activeModes.length > 1 ? activeModes.filter(m => m !== modeId) : activeModes)
+      : [...activeModes, modeId];
+    onSelectModes(next);
   };
 
   const handleCopyExternalFeed = () => {
@@ -368,7 +400,7 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.675rem', textTransform: 'uppercase' }}>SOURCE:</span>
-                {ICON_MAP[currentModeInfo.icon] || <Activity size={13} />}
+                {currentModeInfo.icon === 'Layers' ? <Layers size={14} /> : (ICON_MAP[currentModeInfo.icon] || <Activity size={13} />)}
                 <span>{currentModeInfo.name}</span>
                 <span className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.625rem', padding: '0.1rem 0.35rem' }}>
                   {currentModeInfo.category}
@@ -404,13 +436,46 @@ export const Header: React.FC<HeaderProps> = ({
                   justifyContent: 'space-between',
                   alignItems: 'center'
                 }}>
-                  <span>SELECT STREAM DATASET</span>
-                  <span className="mono">8 SIMULATED PRESETS</span>
+                  <span>SELECT 1 OR MULTI-SOURCE</span>
+                  <span className="mono">{MODES_CONFIG.length} PRESETS</span>
+                </div>
+
+                {/* Quick Multi-Source Bundles */}
+                <div style={{
+                  padding: '0.45rem 0.85rem',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  gap: '0.35rem',
+                  flexWrap: 'wrap',
+                  backgroundColor: 'var(--bg-card)'
+                }}>
+                  <button
+                    type="button"
+                    className="bw-btn bw-btn-sm"
+                    style={{ fontSize: '0.65rem', padding: '0.18rem 0.45rem' }}
+                    onClick={() => {
+                      onSelectModes(['shopify_orders', 'shopify_inventory', 'shopify_checkouts']);
+                      setIsSourceMenuOpen(false);
+                    }}
+                  >
+                    + Shopify Stack (3)
+                  </button>
+                  <button
+                    type="button"
+                    className="bw-btn bw-btn-sm"
+                    style={{ fontSize: '0.65rem', padding: '0.18rem 0.45rem' }}
+                    onClick={() => {
+                      onSelectModes(['shopify_orders', 'shopify_inventory', 'shopify_checkouts', 'ecommerce']);
+                      setIsSourceMenuOpen(false);
+                    }}
+                  >
+                    + All Commerce (4)
+                  </button>
                 </div>
 
                 <div style={{ padding: '0.3rem 0' }}>
                   {MODES_CONFIG.map(m => {
-                    const isSelected = stats.mode === m.id;
+                    const isSelected = activeModes.includes(m.id);
                     return (
                       <div
                         key={m.id}
@@ -423,7 +488,7 @@ export const Header: React.FC<HeaderProps> = ({
                           display: 'flex',
                           alignItems: 'flex-start',
                           justifyContent: 'space-between',
-                          gap: '0.75rem',
+                          gap: '0.65rem',
                           cursor: 'pointer',
                           backgroundColor: isSelected ? 'var(--bg-card-hover)' : 'transparent',
                           borderLeft: isSelected ? '3px solid var(--accent-solid)' : '3px solid transparent',
@@ -436,7 +501,15 @@ export const Header: React.FC<HeaderProps> = ({
                           if (!isSelected) e.currentTarget.style.backgroundColor = 'transparent';
                         }}
                       >
-                        <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'flex-start' }}>
+                        <div style={{ display: 'flex', gap: '0.55rem', alignItems: 'flex-start' }}>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {}}
+                            onClick={(e) => toggleMultiMode(e, m.id)}
+                            title="Check to combine multiple datasources simultaneously"
+                            style={{ marginTop: 4, cursor: 'pointer' }}
+                          />
                           <div style={{ 
                             marginTop: 2, 
                             color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)' 
@@ -534,10 +607,11 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Right: Navigation Tabs */}
-        <div className="tab-group">
-          {(['dashboard', 'table', 'anomalies', 'profiler', 'terminal'] as ViewTab[]).map(tab => {
+        <div className="tab-group" style={{ flexWrap: 'wrap' }}>
+          {(['dashboard', 'outgoing', 'table', 'anomalies', 'profiler', 'terminal'] as ViewTab[]).map(tab => {
             const isActive = activeTab === tab;
             const isAnomalyTab = tab === 'anomalies';
+            const isOutgoingTab = tab === 'outgoing';
             const count = isAnomalyTab ? stats.anomaliesDetected : null;
 
             return (
@@ -546,7 +620,15 @@ export const Header: React.FC<HeaderProps> = ({
                 className={`tab-btn ${isActive ? 'active' : ''}`}
                 onClick={() => onSelectTab(tab)}
               >
-                <span>{tab === 'table' ? 'STREAM LEDGER' : tab.toUpperCase()}</span>
+                {isOutgoingTab && <Send size={11} />}
+                <span>
+                  {tab === 'table'
+                    ? 'STREAM LEDGER'
+                    : tab === 'outgoing'
+                    ? 'OUTGOING & THROTTLE'
+                    : tab.toUpperCase()}
+                </span>
+                {isOutgoingTab && outboundRunning && <span className="live-dot" style={{ marginLeft: 2 }} />}
                 {count !== null && count > 0 && (
                   <span className="bw-badge bw-badge-danger" style={{ fontSize: '0.6rem', padding: '0.05rem 0.35rem', marginLeft: 3 }}>
                     {count}

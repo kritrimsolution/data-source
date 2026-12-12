@@ -1,6 +1,51 @@
-import type { StreamRecord, StreamModeId, ModeMeta } from '../types';
+import type {
+  StreamRecord,
+  StreamModeId,
+  ModeMeta,
+  OutgoingShaperConfig,
+  OutboundPushConfig,
+  OutboundStatus,
+  ShaperMap,
+  OutboundJobsMap,
+} from '../types';
 
 export const MODES_CONFIG: ModeMeta[] = [
+  {
+    id: 'shopify_orders',
+    name: 'Shopify Orders & Webhooks',
+    description: 'Live Shopify order lifecycle webhooks with line items, tax, discounts, gateways & fraud risk',
+    category: 'Shopify / Commerce',
+    icon: 'ShoppingBag',
+    keyMetrics: ['total_price', 'subtotal_price', 'line_items_count', 'processing_ms'],
+    anomalyTypes: ['whale_order', 'fraud_risk_order', 'chargeback_alert']
+  },
+  {
+    id: 'shopify_inventory',
+    name: 'Shopify Inventory & SKUs',
+    description: 'Multi-warehouse SKU stock sync with committed/incoming quantities, margins & stockout alerts',
+    category: 'Shopify / Catalog',
+    icon: 'Package',
+    keyMetrics: ['available_qty', 'committed_qty', 'unit_price', 'margin_pct', 'sync_latency_ms'],
+    anomalyTypes: ['stockout_spike', 'oversell_risk', 'price_mismatch']
+  },
+  {
+    id: 'shopify_checkouts',
+    name: 'Shopify Checkouts & Refunds',
+    description: 'Checkout funnel telemetry tracking cart stage, payment gateway latency, abandonments & refunds',
+    category: 'Shopify / Funnel',
+    icon: 'CreditCard',
+    keyMetrics: ['cart_value', 'items_count', 'gateway_latency_ms', 'discount_applied'],
+    anomalyTypes: ['gateway_timeout_spike', 'checkout_abandon_surge', 'high_value_refund']
+  },
+  {
+    id: 'ecommerce',
+    name: 'E-Commerce Events',
+    description: 'Real-time event stream with views, carts, orders, revenue & flash surge spikes',
+    category: 'Retail & Analytics',
+    icon: 'ShoppingCart',
+    keyMetrics: ['price', 'quantity', 'revenue', 'page_load_ms'],
+    anomalyTypes: ['bulk_purchase', 'slow_response']
+  },
   {
     id: 'market',
     name: 'Market Simulator',
@@ -18,15 +63,6 @@ export const MODES_CONFIG: ModeMeta[] = [
     icon: 'Cpu',
     keyMetrics: ['value', 'battery_pct', 'signal_dbm', 'status'],
     anomalyTypes: ['temp_extreme', 'vibration_spike', 'sensor_drift']
-  },
-  {
-    id: 'ecommerce',
-    name: 'E-Commerce Events',
-    description: 'Real-time event stream with views, carts, orders, revenue & flash surge spikes',
-    category: 'Retail & Analytics',
-    icon: 'ShoppingCart',
-    keyMetrics: ['price', 'quantity', 'revenue', 'page_load_ms'],
-    anomalyTypes: ['bulk_purchase', 'slow_response']
   },
   {
     id: 'ipl',
@@ -85,7 +121,7 @@ function randn_bm(): number {
 
 // Client-Side Simulation Generator Engine (pure fallback and instant responsiveness)
 class ClientGeneratorEngine {
-  private mode: StreamModeId = 'market';
+  private modes: StreamModeId[] = ['market'];
   private tick = 0;
   private seq = 0;
 
@@ -131,7 +167,12 @@ class ClientGeneratorEngine {
   ];
 
   setMode(mode: StreamModeId) {
-    this.mode = mode;
+    this.modes = [mode];
+    this.tick = 0;
+  }
+
+  setModes(modes: StreamModeId[]) {
+    this.modes = modes.length > 0 ? modes : ['market'];
     this.tick = 0;
   }
 
@@ -139,8 +180,126 @@ class ClientGeneratorEngine {
     this.tick++;
     this.seq++;
     const now = Date.now() / 1000;
+    const activeMode = this.modes[(this.seq - 1) % this.modes.length] || 'market';
 
-    switch (this.mode) {
+    switch (activeMode) {
+      case 'shopify_orders': {
+        const shops = ['nordic-gear.myshopify.com', 'urban-threads.myshopify.com', 'velvet-beauty.myshopify.com', 'tech-haven-store.myshopify.com'];
+        const products = [
+          { sku: 'NG-JKT-BLK-M', title: 'Alpine Insulated Jacket', price: 189.0 },
+          { sku: 'UT-SNK-WHT-42', title: 'Minimalist Leather Sneakers', price: 135.0 },
+          { sku: 'VB-SRM-030', title: 'Hydra Glow Vitamin C Serum', price: 54.0 },
+          { sku: 'TH-KBD-PRO', title: 'Tactile 75% Wireless Keyboard', price: 169.0 },
+        ];
+        const topics = ['orders/create', 'orders/paid', 'orders/updated', 'orders/fulfilled'];
+        const gateways = ['shopify_payments', 'shop_pay', 'stripe', 'paypal'];
+        const p = products[this.tick % products.length];
+        const lineItems = 1 + (this.tick % 3);
+        const subtotal = +(p.price * lineItems).toFixed(2);
+        const discount = this.tick % 4 === 0 ? +(subtotal * 0.15).toFixed(2) : 0;
+        const tax = +((subtotal - discount) * 0.08).toFixed(2);
+        const total = +(subtotal - discount + tax).toFixed(2);
+        const rec: StreamRecord = {
+          order_id: 584920100000 + this.seq,
+          order_number: `#SHP-${10400 + this.seq}`,
+          shop_domain: shops[this.tick % shops.length],
+          webhook_topic: topics[this.tick % topics.length],
+          financial_status: this.tick % 7 === 0 ? 'pending' : 'paid',
+          fulfillment_status: this.tick % 3 === 0 ? 'fulfilled' : 'unfulfilled',
+          currency: 'USD',
+          subtotal_price: subtotal,
+          total_discounts: discount,
+          total_tax: tax,
+          shipping_price: subtotal > 150 ? 0 : 9.99,
+          total_price: total,
+          line_items_count: lineItems,
+          primary_sku: p.sku,
+          primary_product: p.title,
+          payment_gateway: gateways[this.tick % gateways.length],
+          customer_tier: this.tick % 5 === 0 ? 'VIP' : 'Repeat',
+          shipping_country: ['US', 'CA', 'GB', 'DE', 'IN'][this.tick % 5],
+          risk_level: 'low',
+          processing_ms: +(65 + Math.random() * 45).toFixed(1),
+          tick: this.tick,
+          _timestamp: now,
+          _record_id: this.seq,
+          _source_mode: 'shopify_orders',
+        };
+        if (Math.random() < 0.03) {
+          rec.risk_level = 'high';
+          rec.total_price = +(2800 + Math.random() * 1500).toFixed(2);
+          rec._anomaly_injected = 'fraud_risk_order';
+        }
+        return rec;
+      }
+
+      case 'shopify_inventory': {
+        const skus = [
+          { sku: 'NG-JKT-BLK-M', title: 'Alpine Insulated Jacket', vendor: 'NordicGear', price: 189.0, cost: 72.0 },
+          { sku: 'UT-SNK-WHT-42', title: 'Minimalist Leather Sneakers', vendor: 'UrbanThreads', price: 135.0, cost: 48.0 },
+          { sku: 'TH-KBD-PRO', title: 'Tactile 75% Wireless Keyboard', vendor: 'TechHaven', price: 169.0, cost: 68.0 },
+          { sku: 'NG-BPK-28L', title: 'Waterproof Commuter Backpack', vendor: 'NordicGear', price: 112.0, cost: 39.0 },
+        ];
+        const warehouses = ['US-East-NJ', 'US-West-LA', 'EU-Central-DE', 'IN-West-BOM'];
+        const item = skus[this.tick % skus.length];
+        const avail = Math.max(0, Math.floor(45 - (this.tick % 50) + Math.random() * 15));
+        const rec: StreamRecord = {
+          inventory_item_id: 4400100000 + (this.tick % 40),
+          sku: item.sku,
+          product_title: item.title,
+          vendor: item.vendor,
+          warehouse_location: warehouses[this.tick % warehouses.length],
+          available_qty: avail,
+          committed_qty: Math.min(avail, Math.floor(Math.random() * 8)),
+          incoming_qty: avail < 15 ? 80 : 0,
+          unit_price: item.price,
+          cost_per_item: item.cost,
+          margin_pct: +(((item.price - item.cost) / item.price) * 100).toFixed(1),
+          stock_status: avail === 0 ? 'OUT_OF_STOCK' : avail <= 15 ? 'LOW_STOCK' : 'IN_STOCK',
+          sync_latency_ms: +(35 + Math.random() * 25).toFixed(1),
+          tick: this.tick,
+          _timestamp: now,
+          _record_id: this.seq,
+          _source_mode: 'shopify_inventory',
+        };
+        if (avail === 0 || Math.random() < 0.03) {
+          rec.available_qty = 0;
+          rec.stock_status = 'OUT_OF_STOCK';
+          rec._anomaly_injected = 'stockout_spike';
+        }
+        return rec;
+      }
+
+      case 'shopify_checkouts': {
+        const stages = ['cart_created', 'shipping_selected', 'payment_attempted', 'checkout_completed', 'checkout_abandoned', 'refund_issued'];
+        const gateways = ['shopify_payments', 'shop_pay', 'apple_pay', 'stripe', 'paypal'];
+        const stage = stages[this.tick % stages.length];
+        const cartVal = +(45 + Math.random() * 280).toFixed(2);
+        const rec: StreamRecord = {
+          checkout_token: `chk_${10000 + this.seq}`,
+          shop_domain: 'nordic-gear.myshopify.com',
+          event_stage: stage,
+          currency: 'USD',
+          cart_value: cartVal,
+          items_count: 1 + (this.tick % 4),
+          discount_applied: this.tick % 3 === 0 ? 15.0 : 0.0,
+          gateway: gateways[this.tick % gateways.length],
+          gateway_latency_ms: +(140 + Math.random() * 140).toFixed(1),
+          payment_status: stage === 'checkout_completed' ? 'approved' : stage === 'refund_issued' ? 'refunded' : stage === 'checkout_abandoned' ? 'declined' : 'pending',
+          abandoned_reason: stage === 'checkout_abandoned' ? 'high_shipping' : null,
+          device_os: ['iOS', 'Android', 'macOS', 'Windows'][this.tick % 4],
+          tick: this.tick,
+          _timestamp: now,
+          _record_id: this.seq,
+          _source_mode: 'shopify_checkouts',
+        };
+        if (Math.random() < 0.03) {
+          rec.gateway_latency_ms = 5420.0;
+          rec.payment_status = 'timeout';
+          rec._anomaly_injected = 'gateway_timeout_spike';
+        }
+        return rec;
+      }
       case 'market': {
         const tickers = Object.keys(this.stocks) as (keyof typeof this.stocks)[];
         const ticker = tickers[this.tick % tickers.length];
@@ -450,12 +609,31 @@ class ClientGeneratorEngine {
   }
 }
 
+export function getApiBaseUrl(): string {
+  if (typeof window === 'undefined') return 'http://localhost:8000';
+  const isHttps = window.location.protocol === 'https:';
+  const host = window.location.port === '5173'
+    ? `${window.location.hostname}:8000`
+    : (window.location.host || 'localhost:8000');
+  return `${isHttps ? 'https' : 'http'}://${host}`;
+}
+
+export function getWsBaseUrl(): string {
+  if (typeof window === 'undefined') return 'ws://localhost:8000';
+  const isHttps = window.location.protocol === 'https:';
+  const host = window.location.port === '5173'
+    ? `${window.location.hostname}:8000`
+    : (window.location.host || 'localhost:8000');
+  return `${isHttps ? 'wss' : 'ws'}://${host}`;
+}
+
 // Master Stream Service bridging Python WebSocket and Browser Simulation
 class StreamService {
   private ws: WebSocket | null = null;
   private isConnecting = false;
   private engine = new ClientGeneratorEngine();
   private mode: StreamModeId = 'market';
+  private modes: StreamModeId[] = ['market'];
   private url = 'generator://market';
   private interval = 1.0;
   private isPaused = true; // Starts in Standby - starts only when user clicks Start
@@ -463,7 +641,9 @@ class StreamService {
   private backendOnline = false;
 
   private listeners: ((record: StreamRecord, isBackend: boolean) => void)[] = [];
-  private statusListeners: ((online: boolean, mode: StreamModeId, url: string, isPaused: boolean) => void)[] = [];
+  private statusListeners: ((online: boolean, mode: StreamModeId, modes: StreamModeId[], url: string, isPaused: boolean) => void)[] = [];
+  private outboundListeners: ((jobs: OutboundJobsMap) => void)[] = [];
+  private shaperListeners: ((shapers: ShaperMap) => void)[] = [];
 
   constructor() {
     this.connectWebSocket();
@@ -476,15 +656,29 @@ class StreamService {
     };
   }
 
-  public onStatusChange(fn: (online: boolean, mode: StreamModeId, url: string, isPaused: boolean) => void) {
+  public onStatusChange(fn: (online: boolean, mode: StreamModeId, modes: StreamModeId[], url: string, isPaused: boolean) => void) {
     this.statusListeners.push(fn);
     return () => {
       this.statusListeners = this.statusListeners.filter(l => l !== fn);
     };
   }
 
+  public onOutboundStatus(fn: (jobs: OutboundJobsMap) => void) {
+    this.outboundListeners.push(fn);
+    return () => {
+      this.outboundListeners = this.outboundListeners.filter(l => l !== fn);
+    };
+  }
+
+  public onShaperChange(fn: (shapers: ShaperMap) => void) {
+    this.shaperListeners.push(fn);
+    return () => {
+      this.shaperListeners = this.shaperListeners.filter(l => l !== fn);
+    };
+  }
+
   private notifyStatus() {
-    this.statusListeners.forEach(fn => fn(this.backendOnline, this.mode, this.url, this.isPaused));
+    this.statusListeners.forEach(fn => fn(this.backendOnline, this.mode, this.modes, this.url, this.isPaused));
   }
 
   private connectWebSocket() {
@@ -492,12 +686,7 @@ class StreamService {
     this.isConnecting = true;
 
     try {
-      const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-      const wsProtocol = isHttps ? 'wss:' : 'ws:';
-      const host = typeof window !== 'undefined'
-        ? (window.location.port === '5173' ? `${window.location.hostname}:8000` : (window.location.host || 'localhost:8000'))
-        : 'localhost:8000';
-      const wsUrl = `${wsProtocol}//${host}/ws`;
+      const wsUrl = `${getWsBaseUrl()}/ws`;
       const socket = new WebSocket(wsUrl);
 
       socket.onopen = () => {
@@ -516,14 +705,45 @@ class StreamService {
             this.listeners.forEach(fn => fn(payload.data, true));
           } else if (payload.type === 'handshake') {
             if (payload.mode) this.mode = payload.mode;
+            if (Array.isArray(payload.modes) && payload.modes.length > 0) {
+              this.modes = payload.modes;
+            } else if (payload.mode && payload.mode !== 'custom') {
+              this.modes = String(payload.mode).split(',').filter(Boolean) as StreamModeId[];
+            }
             if (payload.url) this.url = payload.url;
             if (payload.interval) this.interval = payload.interval;
             if (typeof payload.is_paused === 'boolean') this.isPaused = payload.is_paused;
+            if (payload.outgoing_shapers) {
+              this.shaperListeners.forEach(fn => fn(payload.outgoing_shapers));
+            } else if (payload.outgoing_shaper) {
+              this.shaperListeners.forEach(fn => fn({ default: payload.outgoing_shaper }));
+            }
+            if (payload.outbound_jobs) {
+              this.outboundListeners.forEach(fn => fn(payload.outbound_jobs));
+            } else if (payload.outbound_status) {
+              this.outboundListeners.forEach(fn => fn({ default: payload.outbound_status }));
+            }
             this.notifyStatus();
           } else if (payload.type === 'control_state') {
             if (typeof payload.is_paused === 'boolean') {
               this.isPaused = payload.is_paused;
-              this.notifyStatus();
+            }
+            if (Array.isArray(payload.modes)) {
+              this.modes = payload.modes;
+            }
+            this.notifyStatus();
+          } else if (payload.type === 'outbound_status') {
+            if (payload.jobs) {
+              this.outboundListeners.forEach(fn => fn(payload.jobs));
+            } else if (payload.data) {
+              const jid = payload.job_id || payload.data.job_id || 'default';
+              this.outboundListeners.forEach(fn => fn({ [jid]: payload.data }));
+            }
+          } else if (payload.type === 'shaper_state') {
+            if (payload.shapers) {
+              this.shaperListeners.forEach(fn => fn(payload.shapers));
+            } else if (payload.data) {
+              this.shaperListeners.forEach(fn => fn({ [payload.mode || 'default']: payload.data }));
             }
           }
         } catch (err) {
@@ -537,7 +757,7 @@ class StreamService {
         this.ws = null;
         this.notifyStatus();
         if (!this.isPaused) this.ensureClientTimer();
-        setTimeout(() => this.connectWebSocket(), 3000); // Auto-reconnect
+        setTimeout(() => this.connectWebSocket(), 3000);
       };
 
       socket.onerror = () => {
@@ -571,20 +791,27 @@ class StreamService {
   }
 
   public setMode(mode: StreamModeId, autoStart = false) {
-    this.mode = mode;
-    this.url = `generator://${mode}`;
-    this.engine.setMode(mode);
+    this.setModes([mode], autoStart);
+  }
+
+  public setModes(modes: StreamModeId[], autoStart = false) {
+    const clean: StreamModeId[] = (modes.length > 0 ? modes : (['market'] as StreamModeId[])).filter((m, i, a) => a.indexOf(m) === i);
+    this.modes = clean;
+    this.mode = clean.length === 1 ? clean[0] : (clean.join(',') as StreamModeId);
+    this.url = `generator://${clean.join(',')}`;
+    this.engine.setModes(clean);
+
     if (!autoStart) {
       this.isPaused = true;
       this.stopClientTimer();
     }
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ 
-        action: 'set_mode', 
-        mode, 
+      this.ws.send(JSON.stringify({
+        action: 'set_modes',
+        modes: clean,
         interval: this.interval,
-        auto_start: autoStart 
+        auto_start: autoStart
       }));
     }
     this.notifyStatus();
@@ -593,11 +820,14 @@ class StreamService {
   public setSourceUrl(url: string, autoStart = false) {
     this.url = url;
     if (url.startsWith('generator://')) {
-      const m = url.replace('generator://', '').trim() as StreamModeId;
-      this.mode = m;
-      this.engine.setMode(m);
+      const raw = url.replace('generator://', '').trim();
+      const parts = raw.split(',').map(s => s.trim()).filter(Boolean) as StreamModeId[];
+      this.modes = parts.length > 0 ? parts : ['market'];
+      this.mode = this.modes.length === 1 ? this.modes[0] : (this.modes.join(',') as StreamModeId);
+      this.engine.setModes(this.modes);
     } else {
       this.mode = 'custom';
+      this.modes = [];
     }
 
     if (!autoStart) {
@@ -606,18 +836,18 @@ class StreamService {
     }
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ 
-        action: 'set_source', 
-        url, 
+      this.ws.send(JSON.stringify({
+        action: 'set_source',
+        url,
         interval: this.interval,
-        auto_start: autoStart 
+        auto_start: autoStart
       }));
     }
     this.notifyStatus();
   }
 
   public setInterval(sec: number) {
-    this.interval = Math.max(0.05, minSec(sec));
+    this.interval = Math.max(0.01, minSec(sec));
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ action: 'set_interval', interval: this.interval }));
     }
@@ -625,6 +855,7 @@ class StreamService {
       this.stopClientTimer();
       this.ensureClientTimer();
     }
+    this.notifyStatus();
   }
 
   public start() {
@@ -673,6 +904,10 @@ class StreamService {
     return this.mode;
   }
 
+  public getModes(): StreamModeId[] {
+    return this.modes;
+  }
+
   public getUrl(): string {
     return this.url;
   }
@@ -688,6 +923,70 @@ class StreamService {
   public isBackendActive(): boolean {
     return this.backendOnline;
   }
+
+  // ── Outgoing Shaper & Outbound Load APIs ─────────────────────────────
+  public async fetchShaper(mode?: string): Promise<{ shaper: OutgoingShaperConfig; shapers: ShaperMap; rate_limiter_buckets: Record<string, number> }> {
+    const q = mode ? `?mode=${encodeURIComponent(mode)}` : '';
+    const res = await fetch(`${getApiBaseUrl()}/api/outgoing/shaper${q}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  public async updateShaper(patch: Partial<OutgoingShaperConfig>, mode?: string): Promise<ShaperMap> {
+    const res = await fetch(`${getApiBaseUrl()}/api/outgoing/shaper`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...patch, ...(mode ? { mode } : {}) }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    return json.shapers || { [mode || 'default']: json.shaper };
+  }
+
+  public async resetShaperLimiter(): Promise<void> {
+    await fetch(`${getApiBaseUrl()}/api/outgoing/shaper/reset_limiter`, { method: 'POST' });
+  }
+
+  public async fetchOutboundJobs(): Promise<{ jobs: OutboundJobsMap; any_running: boolean; running_count: number }> {
+    const res = await fetch(`${getApiBaseUrl()}/api/outbound/status`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  public async startOutbound(config: OutboundPushConfig): Promise<{ job_id: string; data: OutboundStatus; jobs: OutboundJobsMap }> {
+    const res = await fetch(`${getApiBaseUrl()}/api/outbound/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+    return json;
+  }
+
+  public async stopOutbound(jobId?: string): Promise<{ jobs: OutboundJobsMap }> {
+    const res = await fetch(`${getApiBaseUrl()}/api/outbound/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(jobId ? { job_id: jobId } : {}),
+    });
+    return res.json();
+  }
+
+  public async resetOutbound(jobId?: string): Promise<{ jobs: OutboundJobsMap }> {
+    const res = await fetch(`${getApiBaseUrl()}/api/outbound/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(jobId ? { job_id: jobId } : {}),
+    });
+    return res.json();
+  }
+
+  public createLaneEngine(mode: StreamModeId) {
+    const eng = new ClientGeneratorEngine();
+    eng.setMode(mode);
+    return eng;
+  }
 }
 
 function minSec(sec: number): number {
@@ -696,27 +995,55 @@ function minSec(sec: number): number {
 
 export const streamService = new StreamService();
 
-export function getExternalStreamUrl(mode: string = 'market', protocol: 'sse' | 'ws' | 'rest' = 'sse', interval: number = 1.0): string {
-  if (typeof window === 'undefined') {
-    if (protocol === 'rest') return `http://localhost:8000/api/snapshot?limit=1&mode=${mode}`;
-    return protocol === 'sse' 
-      ? `http://localhost:8000/api/stream/sse?mode=${mode}&interval=${interval}` 
-      : `ws://localhost:8000/ws/feed?mode=${mode}&interval=${interval}`;
-  }
+export interface ExternalUrlOptions {
+  count?: number;
+  grouped?: boolean;
+  burstSize?: number;
+  delayMs?: number;
+  jitterMs?: number;
+  rateLimitRpm?: number;
+  failRatePct?: number;
+}
 
-  const isHttps = window.location.protocol === 'https:';
-  const host = window.location.port === '5173'
-    ? `${window.location.hostname}:8000`
-    : window.location.host;
+export function getExternalStreamUrl(
+  modeOrModes: string | string[] = 'market',
+  protocol: 'sse' | 'ws' | 'rest' = 'sse',
+  interval: number = 1.0,
+  opts: ExternalUrlOptions = {}
+): string {
+  const modeList = Array.isArray(modeOrModes)
+    ? modeOrModes.filter(Boolean)
+    : String(modeOrModes || 'market').split(',').map(s => s.trim()).filter(Boolean);
+  const cleanModes = modeList.length > 0 && modeList[0] !== 'custom' ? modeList : ['market'];
+  const isMulti = cleanModes.length > 1;
+  const joined = cleanModes.join(',');
 
+  const httpBase = getApiBaseUrl();
+  const wsBase = getWsBaseUrl();
+
+  const params = new URLSearchParams();
   if (protocol === 'rest') {
-    const httpScheme = isHttps ? 'https' : 'http';
-    return `${httpScheme}://${host}/api/snapshot?limit=1&mode=${mode}`;
-  } else if (protocol === 'sse') {
-    const httpScheme = isHttps ? 'https' : 'http';
-    return `${httpScheme}://${host}/api/stream/sse?mode=${mode}&interval=${interval}`;
-  } else {
-    const wsScheme = isHttps ? 'wss' : 'ws';
-    return `${wsScheme}://${host}/ws/feed?mode=${mode}&interval=${interval}`;
+    params.set('count', String(opts.count ?? 10));
+    if (opts.grouped) params.set('grouped', 'true');
+    if (opts.delayMs && opts.delayMs > 0) params.set('delay_ms', String(opts.delayMs));
+    if (opts.jitterMs && opts.jitterMs > 0) params.set('jitter_ms', String(opts.jitterMs));
+    if (opts.rateLimitRpm && opts.rateLimitRpm > 0) params.set('rate_limit_rpm', String(opts.rateLimitRpm));
+    if (opts.failRatePct && opts.failRatePct > 0) params.set('fail_rate_pct', String(opts.failRatePct));
+    return `${httpBase}/api/mock/${joined}?${params.toString()}`;
   }
+
+  if (isMulti) {
+    params.set('modes', joined);
+  } else {
+    params.set('mode', joined);
+  }
+  params.set('interval', String(interval));
+  if (opts.burstSize && opts.burstSize > 1) params.set('burst_size', String(opts.burstSize));
+  if (opts.delayMs && opts.delayMs > 0) params.set('delay_ms', String(opts.delayMs));
+  if (opts.jitterMs && opts.jitterMs > 0) params.set('jitter_ms', String(opts.jitterMs));
+
+  if (protocol === 'sse') {
+    return `${httpBase}/api/stream/sse?${params.toString()}`;
+  }
+  return `${wsBase}/ws/feed?${params.toString()}`;
 }

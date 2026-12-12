@@ -999,19 +999,377 @@ async def generate_health(interval: float = 1.0) -> AsyncGenerator[Dict[str, Any
         await asyncio.sleep(interval)
 
 
+# ═══════════════════════════════════════════════════════════════════════
+# ─── SHOPIFY ORDERS & WEBHOOKS SIMULATOR ────────────────────────────────
+# ═══════════════════════════════════════════════════════════════════════
+SHOPIFY_SHOPS = [
+    "nordic-gear.myshopify.com",
+    "urban-threads.myshopify.com",
+    "velvet-beauty.myshopify.com",
+    "tech-haven-store.myshopify.com",
+]
+SHOPIFY_PRODUCTS = [
+    {"sku": "NG-JKT-BLK-M",  "title": "Alpine Insulated Jacket",       "vendor": "NordicGear",    "type": "Apparel",     "price": 189.00, "cost": 72.00},
+    {"sku": "UT-SNK-WHT-42", "title": "Minimalist Leather Sneakers",   "vendor": "UrbanThreads",  "type": "Footwear",    "price": 135.00, "cost": 48.00},
+    {"sku": "VB-SRM-030",    "title": "Hydra Glow Vitamin C Serum",    "vendor": "VelvetBeauty",  "type": "Skincare",    "price": 54.00,  "cost": 14.50},
+    {"sku": "TH-KBD-PRO",    "title": "Tactile 75% Wireless Keyboard", "vendor": "TechHaven",     "type": "Electronics", "price": 169.00, "cost": 68.00},
+    {"sku": "NG-BPK-28L",    "title": "Waterproof Commuter Backpack",  "vendor": "NordicGear",    "type": "Accessories", "price": 112.00, "cost": 39.00},
+    {"sku": "TH-CHG-140W",   "title": "GaN 140W Multi-Port Charger",   "vendor": "TechHaven",     "type": "Electronics", "price": 79.00,  "cost": 26.00},
+    {"sku": "UT-HDY-GRY-L",  "title": "Heavyweight Organic Hoodie",    "vendor": "UrbanThreads",  "type": "Apparel",     "price": 88.00,  "cost": 29.00},
+    {"sku": "VB-MSK-CLY",    "title": "Detox Mineral Clay Mask",       "vendor": "VelvetBeauty",  "type": "Skincare",    "price": 38.00,  "cost": 10.00},
+]
+SHOPIFY_WEBHOOK_TOPICS = ["orders/create", "orders/paid", "orders/updated", "orders/fulfilled", "orders/cancelled"]
+SHOPIFY_GATEWAYS = ["shopify_payments", "shop_pay", "stripe", "paypal", "razorpay"]
+SHOPIFY_CURRENCIES = ["USD", "EUR", "GBP", "CAD", "INR"]
+SHOPIFY_COUNTRIES = ["US", "CA", "GB", "DE", "IN", "AU", "FR"]
+SHOPIFY_DISCOUNTS = [None, None, None, "WELCOME10", "VIP20", "FLASH15", "FREESHIP"]
+
+
+async def generate_shopify_orders(interval: float = 1.0) -> AsyncGenerator[Dict[str, Any], None]:
+    """Infinite Shopify Orders & Webhook events stream."""
+    tick = 0
+    order_seq = 10400
+
+    while True:
+        tick += 1
+        order_seq += 1
+        prod = random.choice(SHOPIFY_PRODUCTS)
+        line_items = random.choices([1, 2, 3, 4, 5], weights=[55, 25, 12, 5, 3])[0]
+        qty_primary = random.choices([1, 2, 3], weights=[75, 18, 7])[0]
+        extra_amt = round(sum(random.choice(SHOPIFY_PRODUCTS)["price"] for _ in range(line_items - 1)), 2)
+        subtotal = round(prod["price"] * qty_primary + extra_amt, 2)
+
+        discount_code = random.choice(SHOPIFY_DISCOUNTS)
+        discount_rate = 0.20 if discount_code == "VIP20" else 0.15 if discount_code == "FLASH15" else 0.10 if discount_code == "WELCOME10" else 0.0
+        total_discounts = round(subtotal * discount_rate, 2)
+        shipping_price = 0.0 if (discount_code == "FREESHIP" or subtotal > 150) else random.choice([7.99, 12.00, 15.00])
+        tax = round((subtotal - total_discounts) * random.uniform(0.05, 0.12), 2)
+        total_price = round(subtotal - total_discounts + tax + shipping_price, 2)
+
+        topic = random.choices(SHOPIFY_WEBHOOK_TOPICS, weights=[35, 30, 15, 15, 5])[0]
+        if topic == "orders/cancelled":
+            fin_status = random.choice(["voided", "refunded"])
+            ful_status = "restocked"
+        elif topic == "orders/fulfilled":
+            fin_status = "paid"
+            ful_status = "fulfilled"
+        elif topic == "orders/paid":
+            fin_status = "paid"
+            ful_status = random.choice(["unfulfilled", "partial"])
+        else:
+            fin_status = random.choices(["paid", "pending", "authorized", "partially_refunded"], weights=[60, 18, 15, 7])[0]
+            ful_status = random.choices(["unfulfilled", "partial", "fulfilled"], weights=[60, 20, 20])[0]
+
+        customer_tier = random.choices(["New", "Repeat", "VIP"], weights=[45, 38, 17])[0]
+        risk_level = random.choices(["low", "medium", "high"], weights=[88, 10, 2])[0]
+
+        record = {
+            "order_id":           584920100000 + order_seq,
+            "order_number":       f"#SHP-{order_seq}",
+            "shop_domain":        random.choice(SHOPIFY_SHOPS),
+            "webhook_topic":      topic,
+            "financial_status":   fin_status,
+            "fulfillment_status": ful_status,
+            "currency":           random.choices(SHOPIFY_CURRENCIES, weights=[50, 18, 12, 10, 10])[0],
+            "subtotal_price":     subtotal,
+            "total_discounts":    total_discounts,
+            "total_tax":          tax,
+            "shipping_price":     shipping_price,
+            "total_price":        total_price,
+            "line_items_count":   line_items,
+            "primary_sku":        prod["sku"],
+            "primary_product":    prod["title"],
+            "discount_code":      discount_code,
+            "payment_gateway":    random.choices(SHOPIFY_GATEWAYS, weights=[40, 25, 15, 12, 8])[0],
+            "customer_id":        f"CUST-{random.randint(10000, 99999)}",
+            "customer_tier":      customer_tier,
+            "shipping_country":   random.choices(SHOPIFY_COUNTRIES, weights=[40, 12, 14, 10, 12, 6, 6])[0],
+            "source_name":        random.choices(["web", "shop_app", "mobile_web", "pos"], weights=[45, 25, 22, 8])[0],
+            "risk_level":         risk_level,
+            "processing_ms":      round(max(12, random.gauss(85, 28)), 1),
+            "tick":               tick,
+        }
+
+        if risk_level == "high" or random.random() < 0.025:
+            anom = random.choice(["whale_order", "fraud_risk_order", "chargeback_alert"])
+            if anom == "whale_order":
+                record["line_items_count"] = random.randint(15, 45)
+                record["total_price"] = round(random.uniform(2500, 8500), 2)
+                record["subtotal_price"] = round(record["total_price"] * 0.9, 2)
+            elif anom == "fraud_risk_order":
+                record["risk_level"] = "high"
+                record["processing_ms"] = round(random.uniform(450, 1200), 1)
+            else:
+                record["financial_status"] = "refunded"
+                record["risk_level"] = "high"
+            record["_anomaly_injected"] = anom
+
+        if random.random() < 0.01:
+            record[random.choice(["discount_code", "processing_ms", "shipping_country"])] = None
+
+        record["_timestamp"] = time.time()
+        record["_record_id"] = tick
+        record["_source_mode"] = "shopify_orders"
+        yield record
+        await asyncio.sleep(interval)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# ─── SHOPIFY INVENTORY & SKU SYNC SIMULATOR ─────────────────────────────
+# ═══════════════════════════════════════════════════════════════════════
+SHOPIFY_WAREHOUSES = ["US-East-NJ", "US-West-LA", "EU-Central-DE", "UK-London", "IN-West-BOM"]
+
+
+async def generate_shopify_inventory(interval: float = 1.0) -> AsyncGenerator[Dict[str, Any], None]:
+    """Infinite Shopify product variant & multi-warehouse inventory stream."""
+    tick = 0
+    stock_levels = {
+        (p["sku"], wh): random.randint(18, 220)
+        for p in SHOPIFY_PRODUCTS
+        for wh in SHOPIFY_WAREHOUSES
+    }
+
+    while True:
+        tick += 1
+        prod = random.choice(SHOPIFY_PRODUCTS)
+        wh = random.choice(SHOPIFY_WAREHOUSES)
+        key = (prod["sku"], wh)
+
+        # Simulate natural depletion + occasional restock
+        delta = random.choices([-5, -3, -2, -1, 0, 25, 50], weights=[10, 18, 25, 28, 10, 6, 3])[0]
+        stock_levels[key] = max(0, min(500, stock_levels[key] + delta))
+        available = stock_levels[key]
+        committed = random.randint(0, min(12, max(0, available)))
+        incoming = random.choice([0, 0, 0, 40, 80, 120]) if available < 25 else 0
+        safety_stock = 15
+
+        if available == 0:
+            stock_status = "RESTOCKING" if incoming > 0 else "OUT_OF_STOCK"
+        elif available <= safety_stock:
+            stock_status = "LOW_STOCK"
+        else:
+            stock_status = "IN_STOCK"
+
+        unit_price = prod["price"]
+        compare_at = round(unit_price * random.choice([1.0, 1.15, 1.25]), 2)
+        margin_pct = round(((unit_price - prod["cost"]) / unit_price) * 100, 1)
+
+        idx = SHOPIFY_PRODUCTS.index(prod)
+        record = {
+            "inventory_item_id":  4400100000 + idx * 100 + SHOPIFY_WAREHOUSES.index(wh),
+            "variant_id":         4200500000 + idx * 10,
+            "product_id":         8100200000 + idx,
+            "sku":                prod["sku"],
+            "product_title":      prod["title"],
+            "vendor":             prod["vendor"],
+            "product_type":       prod["type"],
+            "warehouse_location": wh,
+            "available_qty":      available,
+            "committed_qty":      committed,
+            "incoming_qty":       incoming,
+            "safety_stock":       safety_stock,
+            "unit_price":         unit_price,
+            "compare_at_price":   compare_at,
+            "cost_per_item":      prod["cost"],
+            "margin_pct":         margin_pct,
+            "inventory_policy":   random.choices(["deny", "continue"], weights=[85, 15])[0],
+            "stock_status":       stock_status,
+            "sync_latency_ms":    round(max(8, random.gauss(48, 18)), 1),
+            "tick":               tick,
+        }
+
+        if available == 0 or random.random() < 0.025:
+            anom = random.choice(["stockout_spike", "oversell_risk", "price_mismatch"])
+            if anom == "stockout_spike":
+                record["available_qty"] = 0
+                record["stock_status"] = "OUT_OF_STOCK"
+                stock_levels[key] = 0
+            elif anom == "oversell_risk":
+                record["committed_qty"] = record["available_qty"] + random.randint(5, 20)
+                record["inventory_policy"] = "continue"
+            else:
+                record["unit_price"] = round(prod["cost"] * 0.8, 2)
+                record["margin_pct"] = -25.0
+            record["_anomaly_injected"] = anom
+
+        if random.random() < 0.01:
+            record[random.choice(["compare_at_price", "incoming_qty", "sync_latency_ms"])] = None
+
+        record["_timestamp"] = time.time()
+        record["_record_id"] = tick
+        record["_source_mode"] = "shopify_inventory"
+        yield record
+        await asyncio.sleep(interval)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# ─── SHOPIFY CHECKOUTS, CARTS & REFUNDS SIMULATOR ───────────────────────
+# ═══════════════════════════════════════════════════════════════════════
+CHECKOUT_STAGES = [
+    "cart_created",
+    "shipping_selected",
+    "payment_attempted",
+    "checkout_completed",
+    "checkout_abandoned",
+    "refund_issued",
+]
+ABANDON_REASONS = ["high_shipping", "payment_declined", "coupon_expired", "session_timeout"]
+
+
+async def generate_shopify_checkouts(interval: float = 1.0) -> AsyncGenerator[Dict[str, Any], None]:
+    """Infinite Shopify checkout funnel, payment latency & refund stream."""
+    tick = 0
+    while True:
+        tick += 1
+        stage = random.choices(CHECKOUT_STAGES, weights=[24, 18, 18, 22, 13, 5])[0]
+        items_count = random.choices([1, 2, 3, 4, 6], weights=[45, 28, 15, 8, 4])[0]
+        cart_value = round(sum(random.choice(SHOPIFY_PRODUCTS)["price"] for _ in range(items_count)), 2)
+        discount_applied = random.choices([0.0, 10.0, 15.0, 25.0], weights=[65, 18, 12, 5])[0]
+        gateway = random.choices(SHOPIFY_GATEWAYS + ["apple_pay"], weights=[32, 22, 16, 12, 6, 12])[0]
+        gateway_latency = round(max(35, random.gauss(210, 65)), 1)
+
+        if stage == "checkout_completed":
+            pay_status = "approved"
+            abandon_reason = None
+        elif stage == "refund_issued":
+            pay_status = "refunded"
+            abandon_reason = None
+        elif stage == "checkout_abandoned":
+            abandon_reason = random.choice(ABANDON_REASONS)
+            pay_status = "declined" if abandon_reason == "payment_declined" else "timeout"
+        elif stage == "payment_attempted":
+            pay_status = random.choices(["approved", "3ds_required", "declined"], weights=[68, 22, 10])[0]
+            abandon_reason = None
+        else:
+            pay_status = "pending"
+            abandon_reason = None
+
+        record = {
+            "checkout_token":   f"chk_{tick:05d}_{random.randint(1000, 9999)}",
+            "cart_id":          f"c1-{random.randint(100000, 999999)}",
+            "shop_domain":      random.choice(SHOPIFY_SHOPS),
+            "event_stage":      stage,
+            "currency":         random.choices(SHOPIFY_CURRENCIES, weights=[50, 18, 12, 10, 10])[0],
+            "cart_value":       cart_value,
+            "items_count":      items_count,
+            "discount_applied": discount_applied,
+            "gateway":          gateway,
+            "gateway_latency_ms": gateway_latency,
+            "payment_status":   pay_status,
+            "abandoned_reason": abandon_reason,
+            "device_os":        random.choices(["iOS", "Android", "macOS", "Windows"], weights=[36, 30, 18, 16])[0],
+            "country":          random.choice(SHOPIFY_COUNTRIES),
+            "is_recovered":     stage == "checkout_completed" and random.random() < 0.25,
+            "tick":             tick,
+        }
+
+        if random.random() < 0.025:
+            anom = random.choice(["gateway_timeout_spike", "checkout_abandon_surge", "high_value_refund"])
+            if anom == "gateway_timeout_spike":
+                record["gateway_latency_ms"] = round(random.uniform(3500, 9500), 1)
+                record["payment_status"] = "timeout"
+            elif anom == "checkout_abandon_surge":
+                record["event_stage"] = "checkout_abandoned"
+                record["abandoned_reason"] = "payment_declined"
+                record["cart_value"] = round(random.uniform(600, 1800), 2)
+            else:
+                record["event_stage"] = "refund_issued"
+                record["payment_status"] = "refunded"
+                record["cart_value"] = round(random.uniform(800, 2400), 2)
+            record["_anomaly_injected"] = anom
+
+        if random.random() < 0.01:
+            record[random.choice(["gateway_latency_ms", "abandoned_reason", "device_os"])] = None
+
+        record["_timestamp"] = time.time()
+        record["_record_id"] = tick
+        record["_source_mode"] = "shopify_checkouts"
+        yield record
+        await asyncio.sleep(interval)
+
+
 # ─── Registry ─────────────────────────────────────────────────────────
 GENERATORS = {
-    "market":    generate_market,
-    "sensors":   generate_sensors,
-    "ecommerce": generate_ecommerce,
-    "ipl":       generate_ipl,
-    "weather":   generate_weather,
-    "social":    generate_social,
-    "network":   generate_network,
-    "health":    generate_health,
+    "market":            generate_market,
+    "sensors":           generate_sensors,
+    "ecommerce":         generate_ecommerce,
+    "shopify_orders":    generate_shopify_orders,
+    "shopify_inventory": generate_shopify_inventory,
+    "shopify_checkouts": generate_shopify_checkouts,
+    "ipl":               generate_ipl,
+    "weather":           generate_weather,
+    "social":            generate_social,
+    "network":           generate_network,
+    "health":            generate_health,
 }
 
+
+def parse_modes(mode_spec: str) -> list[str]:
+    """Parse a single mode name or comma-separated mode list into valid generator names."""
+    if not mode_spec:
+        return ["market"]
+    cleaned = str(mode_spec).replace("generator://", "").strip("/")
+    parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+    valid: list[str] = []
+    for p in parts:
+        if p in GENERATORS and p not in valid:
+            valid.append(p)
+    return valid or ["market"]
+
+
+async def generate_multi(modes: list[str], interval: float = 1.0) -> AsyncGenerator[Dict[str, Any], None]:
+    """Multiplex multiple generators concurrently into a unified async stream."""
+    queue: asyncio.Queue = asyncio.Queue(maxsize=256)
+    seq = 0
+
+    async def _pump(m: str):
+        gen = GENERATORS[m](interval=interval)
+        try:
+            async for rec in gen:
+                rec["_source_mode"] = m
+                await queue.put(rec)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            aclose = getattr(gen, "aclose", None)
+            if callable(aclose):
+                try:
+                    await aclose()
+                except Exception:
+                    pass
+
+    tasks = [asyncio.create_task(_pump(m)) for m in modes]
+    try:
+        while True:
+            rec = await queue.get()
+            seq += 1
+            rec["_record_id"] = seq
+            yield rec
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def get_generator(mode: str, interval: float = 1.0) -> AsyncGenerator[Dict[str, Any], None]:
-    """Get a generator by mode name."""
-    gen_fn = GENERATORS.get(mode, generate_market)
-    return gen_fn(interval=interval)
+    """Get a generator by mode name or comma-separated modes."""
+    modes = parse_modes(mode)
+    if len(modes) > 1:
+        return generate_multi(modes, interval=interval)
+    single_mode = modes[0]
+    gen = GENERATORS.get(single_mode, generate_market)(interval=interval)
+
+    async def _tagged():
+        try:
+            async for rec in gen:
+                rec.setdefault("_source_mode", single_mode)
+                yield rec
+        finally:
+            aclose = getattr(gen, "aclose", None)
+            if callable(aclose):
+                try:
+                    await aclose()
+                except Exception:
+                    pass
+
+    return _tagged()

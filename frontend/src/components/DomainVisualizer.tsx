@@ -7,18 +7,185 @@ import {
   CloudRain, 
   Share2, 
   ShieldAlert, 
-  HeartPulse
+  HeartPulse,
+  ShoppingBag,
+  Package,
+  CreditCard,
+  Layers
 } from 'lucide-react';
 import type { StreamRecord, StreamModeId } from '../types';
 
 interface DomainVisualizerProps {
   records: StreamRecord[];
   mode: StreamModeId;
+  modes?: StreamModeId[];
 }
 
-export const DomainVisualizer: React.FC<DomainVisualizerProps> = ({ records, mode }) => {
+export const DomainVisualizer: React.FC<DomainVisualizerProps> = ({ records, mode, modes }) => {
   if (!records || records.length === 0) return null;
   const latest = records[records.length - 1] || {};
+
+  // 0. MULTI-SOURCE COMBINED MATRIX
+  if (modes && modes.length > 1) {
+    return (
+      <div className="bw-card">
+        <div className="bw-card-header">
+          <div className="bw-card-title">
+            <Layers size={15} />
+            <span>MULTI-DATASOURCE LIVE FEED MATRIX ({modes.length} SOURCES)</span>
+          </div>
+          <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+            MULTIPLEXED STREAM
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.85rem' }}>
+          {modes.map(m => {
+            const sub = records.filter(r => r._source_mode === m);
+            const rec = sub[sub.length - 1];
+            const keys = rec ? Object.keys(rec).filter(k => !k.startsWith('_') && k !== 'tick').slice(0, 4) : [];
+            return (
+              <div
+                key={m}
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  border: `1px solid ${rec?._anomaly_injected ? 'var(--danger-border)' : 'var(--border-subtle)'}`,
+                  borderRadius: 6,
+                  padding: '0.75rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="mono" style={{ fontWeight: 800, fontSize: '0.75rem' }}>{m.toUpperCase()}</span>
+                  <span className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.625rem' }}>{sub.length} rec</span>
+                </div>
+                {rec ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    {keys.map(k => (
+                      <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>{k}:</span>
+                        <span className="mono" style={{ fontWeight: 600, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {String(rec[k] ?? '--')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Awaiting first packet...</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // SHOPIFY ORDERS VISUALIZER
+  if (mode === 'shopify_orders') {
+    const recentOrders = records.slice(-6).reverse();
+    return (
+      <div className="bw-card">
+        <div className="bw-card-header">
+          <div className="bw-card-title">
+            <ShoppingBag size={15} />
+            <span>SHOPIFY LIVE ORDER WEBHOOK STREAM</span>
+          </div>
+          <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+            {latest.shop_domain || 'myshopify.com'}
+          </span>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {recentOrders.map((ord, idx) => (
+            <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.725rem', backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 6, padding: '0.45rem 0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="mono" style={{ fontWeight: 800 }}>{ord.order_number || '#SHP'}</span>
+                <span className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.625rem' }}>{ord.webhook_topic}</span>
+                <span style={{ color: 'var(--text-secondary)' }}>{ord.primary_product}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="mono" style={{ fontSize: '0.675rem', color: 'var(--text-muted)' }}>{ord.financial_status}</span>
+                <span className="mono" style={{ fontWeight: 800 }}>${Number(ord.total_price || 0).toFixed(2)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // SHOPIFY INVENTORY VISUALIZER
+  if (mode === 'shopify_inventory') {
+    const skuMap: Record<string, StreamRecord> = {};
+    records.slice(-30).forEach(r => {
+      if (r.sku) skuMap[r.sku] = r;
+    });
+    const items = Object.values(skuMap).slice(0, 6);
+    return (
+      <div className="bw-card">
+        <div className="bw-card-header">
+          <div className="bw-card-title">
+            <Package size={15} />
+            <span>SHOPIFY MULTI-WAREHOUSE INVENTORY LEVELS</span>
+          </div>
+          <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>SKU STOCK SYNC</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem' }}>
+          {items.map(it => {
+            const isOut = it.stock_status === 'OUT_OF_STOCK';
+            const isLow = it.stock_status === 'LOW_STOCK';
+            return (
+              <div key={it.sku} style={{ backgroundColor: isOut ? 'var(--danger-bg)' : 'var(--bg-surface)', border: `1px solid ${isOut ? 'var(--danger-border)' : 'var(--border-subtle)'}`, borderRadius: 6, padding: '0.65rem 0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="mono" style={{ fontSize: '0.725rem', fontWeight: 700 }}>{it.sku}</span>
+                  <span className={`bw-badge ${isOut ? 'bw-badge-danger' : isLow ? 'bw-badge-warning' : 'bw-badge-outline'}`} style={{ fontSize: '0.6rem' }}>
+                    {it.stock_status}
+                  </span>
+                </div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginTop: 2 }}>{it.product_title}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: '0.725rem' }} className="mono">
+                  <span>Avail: <b>{it.available_qty}</b></span>
+                  <span>{it.warehouse_location}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // SHOPIFY CHECKOUTS VISUALIZER
+  if (mode === 'shopify_checkouts') {
+    const recentChk = records.slice(-6).reverse();
+    return (
+      <div className="bw-card">
+        <div className="bw-card-header">
+          <div className="bw-card-title">
+            <CreditCard size={15} />
+            <span>SHOPIFY CHECKOUT FUNNEL &amp; GATEWAY LATENCY</span>
+          </div>
+          <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>CHECKOUT TELEMETRY</span>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {recentChk.map((c, idx) => (
+            <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.725rem', backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: 6, padding: '0.45rem 0.75rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="mono" style={{ fontWeight: 700 }}>{c.checkout_token}</span>
+                <span className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.625rem' }}>{c.event_stage}</span>
+                <span style={{ color: 'var(--text-muted)' }}>{c.gateway}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }} className="mono">
+                <span style={{ color: Number(c.gateway_latency_ms) > 1000 ? 'var(--danger-text)' : 'var(--text-secondary)' }}>{c.gateway_latency_ms}ms</span>
+                <span style={{ fontWeight: 800 }}>${Number(c.cart_value || 0).toFixed(2)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   // 1. MARKET VISUALIZER
   if (mode === 'market') {
