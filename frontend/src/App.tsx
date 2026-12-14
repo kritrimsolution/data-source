@@ -1,19 +1,20 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import type { 
   StreamRecord, 
   StreamStats, 
   StreamModeId, 
   ThemeMode, 
   ViewTab, 
-  AnomalyEvent 
+  AnomalyEvent,
+  LaneState
 } from './types';
-import { streamService } from './services/streamService';
+import { streamService, multiLaneService } from './services/streamService';
 import { Header } from './components/Header';
 import { StreamUrlBar } from './components/StreamUrlBar';
 import { KpiGrid } from './components/KpiGrid';
 import { LiveWaveChart } from './components/LiveWaveChart';
 import { DomainVisualizer } from './components/DomainVisualizer';
-import { StreamTable } from './components/StreamTable';
+import { StreamTable, MultiSourceFullTables } from './components/StreamTable';
 import { AnomalyLog } from './components/AnomalyLog';
 import { SchemaProfiler } from './components/SchemaProfiler';
 import { TerminalLogs } from './components/TerminalLogs';
@@ -37,6 +38,8 @@ export const App: React.FC = () => {
   const [showUrlBar, setShowUrlBar] = useState<boolean>(false);
   const [outboundRunning, setOutboundRunning] = useState<boolean>(false);
   const [focusedLabMode, setFocusedLabMode] = useState<StreamModeId | null>(null);
+  const [fullTableFilter, setFullTableFilter] = useState<StreamModeId | 'all'>('all');
+  const [lanes, setLanes] = useState<Record<string, LaneState>>({});
 
   const [stats, setStats] = useState<StreamStats>({
     connected: true,
@@ -80,24 +83,72 @@ export const App: React.FC = () => {
     }));
   }, []);
 
+  const isMulti = stats.modes.length > 1;
+
+  const effectiveRecords = useMemo(() => {
+    if (!isMulti) return records;
+    return Object.values(lanes)
+      .flatMap(l => l.records)
+      .sort((a, b) => (a._timestamp || 0) - (b._timestamp || 0))
+      .slice(-500);
+  }, [isMulti, lanes, records]);
+
+  const anyLaneRunning = useMemo(() => {
+    return Object.values(lanes).some(l => !l.isPaused);
+  }, [lanes]);
+
+  const effectiveStats = useMemo<StreamStats>(() => {
+    if (!isMulti) return stats;
+    const laneList = Object.values(lanes);
+    const total = laneList.reduce((acc, l) => acc + l.totalCount, 0);
+    const anom = laneList.reduce((acc, l) => acc + l.anomalyCount, 0);
+    return {
+      ...stats,
+      isPaused: !anyLaneRunning,
+      totalRecords: total,
+      anomaliesDetected: anom,
+      bufferSize: Math.min(500, effectiveRecords.length),
+    };
+  }, [isMulti, lanes, stats, anyLaneRunning, effectiveRecords.length]);
+
+  // Keep persistent multi-source lanes synced without stopping existing running lanes
+  useEffect(() => {
+    if (stats.modes.length > 1) {
+      multiLaneService.syncActiveModes(stats.modes, stats.backendOnline);
+    } else {
+      multiLaneService.syncActiveModes([], stats.backendOnline);
+    }
+  }, [stats.modes, stats.backendOnline]);
+
+  useEffect(() => {
+    const unsubLanes = multiLaneService.subscribe(setLanes);
+    const unsubLaneAnom = multiLaneService.onAnomaly((ev) => {
+      setAnomalies(prev => [ev, ...prev.slice(0, 99)]);
+    });
+    return () => {
+      unsubLanes();
+      unsubLaneAnom();
+    };
+  }, []);
+
   // Export Data functionality
   const handleExport = useCallback((format: 'json' | 'csv' | 'ndjson') => {
-    if (records.length === 0) return;
+    if (effectiveRecords.length === 0) return;
     let blob: Blob;
     let filename = `stream_snapshot_${stats.mode}_${Date.now()}`;
 
     if (format === 'json') {
-      blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' });
+      blob = new Blob([JSON.stringify(effectiveRecords, null, 2)], { type: 'application/json' });
       filename += '.json';
     } else if (format === 'ndjson') {
-      const text = records.map(r => JSON.stringify(r)).join('\n');
+      const text = effectiveRecords.map(r => JSON.stringify(r)).join('\n');
       blob = new Blob([text], { type: 'application/x-ndjson' });
       filename += '.ndjson';
     } else {
       // CSV format
-      const keys = Array.from(new Set(records.flatMap(r => Object.keys(r))));
+      const keys = Array.from(new Set(effectiveRecords.flatMap(r => Object.keys(r))));
       const header = keys.join(',');
-      const rows = records.map(r => keys.map(k => {
+      const rows = effectiveRecords.map(r => keys.map(k => {
         const val = r[k];
         if (val === null || val === undefined) return '';
         if (typeof val === 'string' && val.includes(',')) return `"${val}"`;
@@ -115,7 +166,7 @@ export const App: React.FC = () => {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-  }, [records, stats.mode]);
+  }, [effectiveRecords, stats.mode]);
 
   // Handle Mode Selection (single or multi-source; starts only when user clicks Start)
   const handleSelectModes = useCallback((newModes: StreamModeId[]) => {
@@ -155,8 +206,13 @@ export const App: React.FC = () => {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        streamService.togglePause();
-        setStats(prev => ({ ...prev, isPaused: !prev.isPaused }));
+        if (stats.modes.length > 1) {
+          if (multiLaneService.anyRunning()) multiLaneService.pauseAll(stats.modes);
+          else multiLaneService.startAll(stats.modes);
+        } else {
+          streamService.togglePause();
+          setStats(prev => ({ ...prev, isPaused: !prev.isPaused }));
+        }
       } else if (e.key >= '1' && e.key <= '8') {
         const modeIndex = parseInt(e.key, 10) - 1;
         const modes: StreamModeId[] = ['shopify_orders', 'shopify_inventory', 'shopify_checkouts', 'ecommerce', 'market', 'sensors', 'ipl', 'weather'];
@@ -180,7 +236,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleExport, handleResetBuffer, handleSelectMode, toggleTheme]);
+  }, [handleExport, handleResetBuffer, handleSelectMode, toggleTheme, stats.modes]);
 
   // Listen for stream records
   useEffect(() => {
@@ -225,6 +281,7 @@ export const App: React.FC = () => {
     });
 
     const unsubscribeStatus = streamService.onStatusChange((backendOnline, mode, modes, url, isPaused) => {
+      multiLaneService.setBackendOnline(backendOnline);
       setStats(prev => ({
         ...prev,
         backendOnline,
@@ -263,11 +320,14 @@ export const App: React.FC = () => {
     <div className="app-container">
       {/* Consolidated 2-Tier Sticky Header */}
       <Header
-        stats={stats}
+        stats={effectiveStats}
         theme={theme}
         onToggleTheme={toggleTheme}
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={(tab) => {
+          if (tab === 'table') setFullTableFilter('all');
+          setActiveTab(tab);
+        }}
         onSelectMode={handleSelectMode}
         onSelectModes={handleSelectModes}
         onResetBuffer={handleResetBuffer}
@@ -277,6 +337,7 @@ export const App: React.FC = () => {
         showUrlBar={showUrlBar}
         onToggleUrlBar={() => setShowUrlBar(prev => !prev)}
         outboundRunning={outboundRunning}
+        anyLaneRunning={anyLaneRunning}
       />
 
       {/* Main Content Workspace */}
@@ -294,7 +355,7 @@ export const App: React.FC = () => {
           stats.modes.length > 1 ? (
             <MultiSourceLanes
               modes={stats.modes}
-              backendOnline={stats.backendOnline}
+              lanes={lanes}
               onSelectRecord={setSelectedRecord}
               onRemoveMode={(m) => {
                 const next = stats.modes.filter(x => x !== m);
@@ -304,6 +365,10 @@ export const App: React.FC = () => {
               onOpenOutgoingForMode={(m) => {
                 setFocusedLabMode(m);
                 setActiveTab('outgoing');
+              }}
+              onOpenFullTableForMode={(m) => {
+                setFullTableFilter(m);
+                setActiveTab('table');
               }}
             />
           ) : (
@@ -369,13 +434,22 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* Full Table Tab (Multi-column spreadsheet ledger) */}
+        {/* Full Table Tab (Separate Full Tables when multi-source, single Full Table otherwise) */}
         {activeTab === 'table' && (
-          <StreamTable 
-            records={records} 
-            onSelectRecord={setSelectedRecord} 
-            compact={false}
-          />
+          isMulti ? (
+            <MultiSourceFullTables
+              modes={stats.modes}
+              lanes={lanes}
+              initialFilterMode={fullTableFilter}
+              onSelectRecord={setSelectedRecord}
+            />
+          ) : (
+            <StreamTable 
+              records={records} 
+              onSelectRecord={setSelectedRecord} 
+              compact={false}
+            />
+          )
         )}
 
         {/* Anomaly Log Tab */}
@@ -389,12 +463,18 @@ export const App: React.FC = () => {
 
         {/* Schema Profiler Tab */}
         {activeTab === 'profiler' && (
-          <SchemaProfiler records={records} mode={stats.mode} />
+          <SchemaProfiler records={effectiveRecords} mode={stats.mode} />
         )}
 
         {/* Terminal Logs Tab */}
         {activeTab === 'terminal' && (
-          <TerminalLogs records={records} onClear={() => setRecords([])} />
+          <TerminalLogs
+            records={effectiveRecords}
+            onClear={() => {
+              if (isMulti) multiLaneService.clearAll(stats.modes);
+              else setRecords([]);
+            }}
+          />
         )}
       </main>
 

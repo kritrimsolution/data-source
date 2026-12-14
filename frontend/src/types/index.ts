@@ -146,3 +146,12 @@ export interface OutboundStatus {
 
 export type ShaperMap = Record<string, OutgoingShaperConfig>;
 export type OutboundJobsMap = Record<string, OutboundStatus>;
+
+export interface LaneState {
+  mode: StreamModeId;
+  isPaused: boolean;
+  interval: number;
+  records: StreamRecord[];
+  totalCount: number;
+  anomalyCount: number;
+}

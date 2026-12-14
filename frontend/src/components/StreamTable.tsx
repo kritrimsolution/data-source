@@ -1,19 +1,26 @@
 import React, { useState, useMemo } from 'react';
-import { Search, AlertTriangle, ArrowUpDown, Copy, Check, ExternalLink, Eye, Activity } from 'lucide-react';
-import type { StreamRecord } from '../types';
+import { Search, AlertTriangle, ArrowUpDown, Copy, Check, ExternalLink, Eye, Activity, Play, Pause, StepForward } from 'lucide-react';
+import type { StreamRecord, StreamModeId, LaneState } from '../types';
+import { MODES_CONFIG, multiLaneService } from '../services/streamService';
 
 interface StreamTableProps {
   records: StreamRecord[];
   onSelectRecord: (record: StreamRecord) => void;
   compact?: boolean;
   onViewFullTable?: () => void;
+  title?: string;
+  subtitleBadge?: string;
+  headerActions?: React.ReactNode;
 }
 
 export const StreamTable: React.FC<StreamTableProps> = ({ 
   records, 
   onSelectRecord, 
   compact = false,
-  onViewFullTable 
+  onViewFullTable,
+  title,
+  subtitleBadge,
+  headerActions,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [onlyAnomalies, setOnlyAnomalies] = useState(false);
@@ -100,10 +107,13 @@ export const StreamTable: React.FC<StreamTableProps> = ({
   return (
     <div className="bw-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', height: compact ? '100%' : 'auto' }}>
       {/* Table Controls Header */}
-      <div className="bw-card-header" style={{ marginBottom: 0 }}>
+      <div className="bw-card-header" style={{ marginBottom: 0, flexWrap: 'wrap', gap: '0.5rem' }}>
         <div className="bw-card-title">
           <Activity size={14} />
-          <span>{compact ? 'LIVE STREAM ACTIVITY' : 'REAL-TIME STREAM LEDGER'}</span>
+          <span>{title || (compact ? 'LIVE STREAM ACTIVITY' : 'FULL DATA TABLE')}</span>
+          {subtitleBadge && (
+            <span className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.625rem' }}>{subtitleBadge}</span>
+          )}
           <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
             [{filteredRecords.length} / {records.length}]
           </span>
@@ -111,6 +121,7 @@ export const StreamTable: React.FC<StreamTableProps> = ({
 
         {/* Filter controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {headerActions}
           {/* Search Input */}
           <div style={{ position: 'relative', width: compact ? 130 : 180 }}>
             <Search size={11} style={{ position: 'absolute', left: 7, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
@@ -360,4 +371,108 @@ export const StreamTable: React.FC<StreamTableProps> = ({
     </div>
   );
 };
+
+interface MultiSourceFullTablesProps {
+  modes: StreamModeId[];
+  lanes: Record<string, LaneState>;
+  initialFilterMode?: StreamModeId | 'all';
+  onSelectRecord: (record: StreamRecord) => void;
+}
+
+export const MultiSourceFullTables: React.FC<MultiSourceFullTablesProps> = ({
+  modes,
+  lanes,
+  initialFilterMode = 'all',
+  onSelectRecord,
+}) => {
+  const [selectedFilter, setSelectedFilter] = useState<StreamModeId | 'all'>(initialFilterMode);
+  const effectiveFilter = selectedFilter === 'all' || modes.includes(selectedFilter) ? selectedFilter : 'all';
+  const visibleModes = effectiveFilter === 'all' ? modes : [effectiveFilter];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {/* Clean Source Selector Strip */}
+      <div className="bw-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.65rem', padding: '0.75rem 1rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.725rem', fontWeight: 700, color: 'var(--text-muted)', marginRight: 4 }}>VIEW FULL TABLE:</span>
+          <button
+            type="button"
+            className={`bw-btn bw-btn-sm ${effectiveFilter === 'all' ? 'bw-btn-solid' : ''}`}
+            onClick={() => setSelectedFilter('all')}
+          >
+            All Sources ({modes.length})
+          </button>
+          {modes.map(m => {
+            const lane = lanes[m];
+            const meta = MODES_CONFIG.find(x => x.id === m);
+            return (
+              <button
+                key={m}
+                type="button"
+                className={`bw-btn bw-btn-sm ${effectiveFilter === m ? 'bw-btn-solid' : ''}`}
+                onClick={() => setSelectedFilter(m)}
+              >
+                {lane && !lane.isPaused && <span className="live-dot" />}
+                <span>{meta?.name || m}</span>
+                <span className="mono" style={{ opacity: 0.75 }}>({lane?.records.length || 0})</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <button type="button" className="bw-btn bw-btn-sm bw-btn-solid" onClick={() => multiLaneService.startAll(modes)}>
+            <Play size={11} fill="currentColor" />
+            <span>Start All</span>
+          </button>
+          <button type="button" className="bw-btn bw-btn-sm" onClick={() => multiLaneService.pauseAll(modes)}>
+            <Pause size={11} fill="currentColor" />
+            <span>Pause All</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Separate Full Table per Datasource */}
+      {visibleModes.map(m => {
+        const lane = lanes[m];
+        const meta = MODES_CONFIG.find(x => x.id === m);
+        const isPaused = lane ? lane.isPaused : true;
+        return (
+          <StreamTable
+            key={m}
+            records={lane?.records || []}
+            onSelectRecord={onSelectRecord}
+            compact={false}
+            title={meta?.name || m.toUpperCase()}
+            subtitleBadge={m}
+            headerActions={
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <button
+                  type="button"
+                  className={`bw-btn bw-btn-sm ${isPaused ? 'bw-btn-solid' : ''}`}
+                  onClick={() => multiLaneService.toggleLane(m)}
+                  style={{ fontSize: '0.675rem', padding: '0.2rem 0.55rem', fontWeight: 700 }}
+                >
+                  {isPaused ? <Play size={11} fill="currentColor" /> : <Pause size={11} fill="currentColor" />}
+                  <span>{isPaused ? 'Start' : 'Pause'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="bw-btn bw-btn-sm"
+                  onClick={() => multiLaneService.stepLane(m)}
+                  style={{ fontSize: '0.675rem', padding: '0.2rem 0.45rem' }}
+                  title="Generate 1 record"
+                >
+                  <StepForward size={11} />
+                  <span>Step</span>
+                </button>
+              </div>
+            }
+          />
+        );
+      })}
+    </div>
+  );
+};
+
 export default StreamTable;

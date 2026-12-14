@@ -94,16 +94,16 @@ setInterval(getLatestData, 2000);`;
             <Globe size={14} />
           </div>
           <div>
-            <div style={{ fontSize: '0.8rem', fontWeight: 800, letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-              <span>LIVE DATA SOURCE FEED URL</span>
+            <div style={{ fontSize: '0.8rem', fontWeight: 800, letterSpacing: '0.02em', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <span>API URL for Your Other Website</span>
               {activeModes.length > 1 && (
                 <span className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.625rem' }}>
-                  {activeModes.length} SOURCES COMBINED
+                  {activeModes.length} sources
                 </span>
               )}
             </div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-              Paste this link into your other website to consume live <b>{labelStr}</b> JSON data
+            <div style={{ fontSize: '0.725rem', color: 'var(--text-secondary)' }}>
+              Copy this link to read live <b>{labelStr}</b> JSON data
             </div>
           </div>
         </div>

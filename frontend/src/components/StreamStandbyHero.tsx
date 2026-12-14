@@ -98,12 +98,12 @@ export const StreamStandbyHero: React.FC<StreamStandbyHeroProps> = ({ stats, onS
               {currentModeMeta.category.toUpperCase()}
             </span>
             <span className="bw-badge" style={{ backgroundColor: 'var(--bg-badge)', color: 'var(--text-secondary)', fontSize: '0.65rem' }}>
-              STANDBY
+              PAUSED
             </span>
           </div>
 
           <p style={{ fontSize: '0.775rem', color: 'var(--text-secondary)', lineHeight: 1.3, maxWidth: 640 }}>
-            {currentModeMeta.description}
+            {currentModeMeta.description} Click Start when ready — it stays running across all tabs until you pause.
           </p>
         </div>
       </div>
@@ -154,7 +154,7 @@ export const StreamStandbyHero: React.FC<StreamStandbyHeroProps> = ({ stats, onS
           title="Start Live Ingestion (or press Space)"
         >
           <Play size={14} fill="currentColor" />
-          <span>START LIVE INGESTION</span>
+          <span>Start Stream</span>
           <kbd style={{ 
             fontSize: '0.65rem', 
             opacity: 0.8, 

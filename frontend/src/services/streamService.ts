@@ -7,6 +7,8 @@ import type {
   OutboundStatus,
   ShaperMap,
   OutboundJobsMap,
+  LaneState,
+  AnomalyEvent,
 } from '../types';
 
 export const MODES_CONFIG: ModeMeta[] = [
@@ -994,6 +996,248 @@ function minSec(sec: number): number {
 }
 
 export const streamService = new StreamService();
+
+// ─── Persistent Multi-Source Independent Lanes Manager ────────────────────────
+// Lives outside React components so switching tabs NEVER pauses or resets running streams.
+class MultiLaneService {
+  private lanes: Record<string, LaneState> = {};
+  private connections: Record<string, { ws?: WebSocket; timer?: any; engine: ClientGeneratorEngine }> = {};
+  private listeners: ((lanes: Record<string, LaneState>) => void)[] = [];
+  private anomalyListeners: ((ev: AnomalyEvent) => void)[] = [];
+  private backendOnline = false;
+
+  public subscribe(fn: (lanes: Record<string, LaneState>) => void) {
+    this.listeners.push(fn);
+    fn(this.getSnapshot());
+    return () => {
+      this.listeners = this.listeners.filter(l => l !== fn);
+    };
+  }
+
+  public onAnomaly(fn: (ev: AnomalyEvent) => void) {
+    this.anomalyListeners.push(fn);
+    return () => {
+      this.anomalyListeners = this.anomalyListeners.filter(l => l !== fn);
+    };
+  }
+
+  public getSnapshot(): Record<string, LaneState> {
+    const copy: Record<string, LaneState> = {};
+    for (const [k, v] of Object.entries(this.lanes)) {
+      copy[k] = { ...v, records: [...v.records] };
+    }
+    return copy;
+  }
+
+  private notify() {
+    const snap = this.getSnapshot();
+    this.listeners.forEach(fn => fn(snap));
+  }
+
+  public setBackendOnline(online: boolean) {
+    if (this.backendOnline === online) return;
+    this.backendOnline = online;
+    for (const lane of Object.values(this.lanes)) {
+      if (!lane.isPaused) {
+        this.reconnectLane(lane.mode);
+      }
+    }
+  }
+
+  public syncActiveModes(modes: StreamModeId[], backendOnline: boolean) {
+    this.backendOnline = backendOnline;
+    const valid = modes.filter((m): m is Exclude<StreamModeId, 'custom'> => Boolean(m && m !== 'custom'));
+
+    // Stop & remove lanes no longer active (except if switching back to 1 mode, keep or stop cleanly)
+    for (const existing of Object.keys(this.lanes)) {
+      if (!(valid as string[]).includes(existing)) {
+        this.stopConnection(existing);
+        delete this.lanes[existing];
+        delete this.connections[existing];
+      }
+    }
+
+    // Create lanes for newly added modes without touching already running lanes!
+    for (const m of valid) {
+      if (!this.lanes[m]) {
+        this.lanes[m] = {
+          mode: m,
+          isPaused: true,
+          interval: 1.0,
+          records: [],
+          totalCount: 0,
+          anomalyCount: 0,
+        };
+        const eng = new ClientGeneratorEngine();
+        eng.setMode(m);
+        this.connections[m] = { engine: eng };
+      }
+    }
+    this.notify();
+  }
+
+  private stopConnection(mode: string) {
+    const conn = this.connections[mode];
+    if (!conn) return;
+    if (conn.ws) {
+      conn.ws.onclose = null;
+      conn.ws.onerror = null;
+      conn.ws.close();
+      conn.ws = undefined;
+    }
+    if (conn.timer) {
+      clearInterval(conn.timer);
+      conn.timer = undefined;
+    }
+  }
+
+  private pushRecord(mode: StreamModeId, rec: StreamRecord) {
+    const lane = this.lanes[mode];
+    if (!lane) return;
+    lane.totalCount += 1;
+    const enriched: StreamRecord = {
+      ...rec,
+      _source_mode: rec._source_mode || mode,
+      _record_id: rec._record_id || lane.totalCount,
+      _timestamp: rec._timestamp || Date.now() / 1000,
+    };
+    const isAnomaly = !!enriched._anomaly_injected || enriched.status === 'CRITICAL' || enriched.threat_level === 'CRITICAL';
+    if (isAnomaly) {
+      lane.anomalyCount += 1;
+      const ev: AnomalyEvent = {
+        id: `ANOM_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: enriched._timestamp || Date.now() / 1000,
+        type: enriched._anomaly_injected || enriched.threat_type || 'deviation_alert',
+        severity: (enriched.status === 'CRITICAL' || enriched.threat_level === 'CRITICAL') ? 'CRITICAL' : 'WARNING',
+        recordId: enriched._record_id || lane.totalCount,
+        mode,
+        message: `[${mode}] ${enriched._anomaly_injected || enriched.threat_type || 'Metric spike'}`,
+        record: enriched,
+      };
+      this.anomalyListeners.forEach(fn => fn(ev));
+    }
+    lane.records = [...lane.records, enriched].slice(-300);
+    this.notify();
+  }
+
+  private reconnectLane(mode: StreamModeId) {
+    const lane = this.lanes[mode];
+    const conn = this.connections[mode];
+    if (!lane || !conn) return;
+    this.stopConnection(mode);
+    if (lane.isPaused) return;
+
+    if (this.backendOnline) {
+      try {
+        const ws = new WebSocket(`${getWsBaseUrl()}/ws/feed?mode=${encodeURIComponent(mode)}&interval=${lane.interval}&apply_shaper=false`);
+        conn.ws = ws;
+        ws.onmessage = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.data);
+            const rec = parsed.data || parsed;
+            if (rec) this.pushRecord(mode, rec);
+          } catch {
+            // ignore
+          }
+        };
+        ws.onerror = () => {
+          this.stopConnection(mode);
+          if (!lane.isPaused) {
+            conn.timer = setInterval(() => {
+              if (!lane.isPaused) this.pushRecord(mode, conn.engine.nextRecord());
+            }, lane.interval * 1000);
+          }
+        };
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+
+    conn.timer = setInterval(() => {
+      if (!lane.isPaused) this.pushRecord(mode, conn.engine.nextRecord());
+    }, lane.interval * 1000);
+  }
+
+  public startLane(mode: StreamModeId) {
+    const lane = this.lanes[mode];
+    if (!lane) return;
+    lane.isPaused = false;
+    this.reconnectLane(mode);
+    this.notify();
+  }
+
+  public pauseLane(mode: StreamModeId) {
+    const lane = this.lanes[mode];
+    if (!lane) return;
+    lane.isPaused = true;
+    this.stopConnection(mode);
+    this.notify();
+  }
+
+  public toggleLane(mode: StreamModeId) {
+    const lane = this.lanes[mode];
+    if (!lane) return;
+    if (lane.isPaused) this.startLane(mode);
+    else this.pauseLane(mode);
+  }
+
+  public setLaneInterval(mode: StreamModeId, sec: number) {
+    const lane = this.lanes[mode];
+    if (!lane) return;
+    lane.interval = Math.max(0.05, Math.min(10.0, sec));
+    if (!lane.isPaused) {
+      this.reconnectLane(mode);
+    }
+    this.notify();
+  }
+
+  public async stepLane(mode: StreamModeId) {
+    const lane = this.lanes[mode];
+    const conn = this.connections[mode];
+    if (!lane || !conn) return;
+    if (this.backendOnline) {
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/api/record?mode=${encodeURIComponent(mode)}&apply_shaper=false`);
+        if (res.ok) {
+          const rec = await res.json();
+          this.pushRecord(mode, rec);
+          return;
+        }
+      } catch {
+        // fallback
+      }
+    }
+    this.pushRecord(mode, conn.engine.nextRecord());
+  }
+
+  public clearLane(mode: StreamModeId) {
+    const lane = this.lanes[mode];
+    if (!lane) return;
+    lane.records = [];
+    lane.totalCount = 0;
+    lane.anomalyCount = 0;
+    this.notify();
+  }
+
+  public startAll(modes: StreamModeId[]) {
+    modes.forEach(m => this.startLane(m));
+  }
+
+  public pauseAll(modes: StreamModeId[]) {
+    modes.forEach(m => this.pauseLane(m));
+  }
+
+  public clearAll(modes: StreamModeId[]) {
+    modes.forEach(m => this.clearLane(m));
+  }
+
+  public anyRunning(): boolean {
+    return Object.values(this.lanes).some(l => !l.isPaused);
+  }
+}
+
+export const multiLaneService = new MultiLaneService();
 
 export interface ExternalUrlOptions {
   count?: number;

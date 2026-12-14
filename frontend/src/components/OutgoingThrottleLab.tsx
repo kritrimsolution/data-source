@@ -89,6 +89,7 @@ const PushJobCard: React.FC<PushJobCardProps> = ({
   const [headersText, setHeadersText] = useState<string>('{}');
   const [err, setErr] = useState<string | null>(null);
   const [showLogs, setShowLogs] = useState<boolean>(true);
+  const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
 
   const meta = MODES_CONFIG.find(m => m.id === mode);
 
@@ -223,87 +224,93 @@ const PushJobCard: React.FC<PushJobCardProps> = ({
         </div>
       </div>
 
-      {/* Numeric Shaping Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '0.55rem' }}>
+      {/* Essential Controls Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '0.55rem' }}>
         <div>
-          <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>PATTERN</label>
+          <label style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Traffic Pattern</label>
           <select
             value={cfg.pattern}
             onChange={(e) => setCfg({ ...cfg, pattern: e.target.value as OutboundPattern })}
-            style={{ width: '100%', padding: '0.38rem 0.45rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.725rem' }}
+            style={{ width: '100%', padding: '0.38rem 0.45rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }}
           >
-            <option value="steady">Steady RPS</option>
+            <option value="steady">Steady Rate</option>
             <option value="burst">Burst Spikes</option>
             <option value="ramp">Ramp-Up</option>
-            <option value="spike">Spike Wave</option>
+            <option value="spike">Spike Waves</option>
           </select>
         </div>
 
         {cfg.pattern !== 'burst' ? (
           <div>
-            <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>
-              {cfg.pattern === 'ramp' ? 'START RPS' : 'RATE (REQ/S)'}
+            <label style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>
+              {cfg.pattern === 'ramp' ? 'Start Req/Sec' : 'Requests / Sec'}
             </label>
             <input type="number" min={0.5} max={200} step={0.5} value={cfg.rate_rps} onChange={(e) => setCfg({ ...cfg, rate_rps: Number(e.target.value) || 1 })} className="mono" style={{ width: '100%', padding: '0.38rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }} />
           </div>
         ) : (
           <div>
-            <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>BURST SIZE</label>
+            <label style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Burst Size</label>
             <input type="number" min={1} max={200} value={cfg.burst_size} onChange={(e) => setCfg({ ...cfg, burst_size: Number(e.target.value) || 1 })} className="mono" style={{ width: '100%', padding: '0.38rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }} />
           </div>
         )}
 
         {(cfg.pattern === 'ramp' || cfg.pattern === 'spike') && (
           <div>
-            <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>MAX RPS</label>
+            <label style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Peak Req/Sec</label>
             <input type="number" min={1} max={300} value={cfg.max_rps} onChange={(e) => setCfg({ ...cfg, max_rps: Number(e.target.value) || 10 })} className="mono" style={{ width: '100%', padding: '0.38rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }} />
           </div>
         )}
 
         {(cfg.pattern === 'burst' || cfg.pattern === 'spike') && (
           <div>
-            <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>EVERY (SEC)</label>
+            <label style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Repeat Every (s)</label>
             <input type="number" min={0.2} max={30} step={0.2} value={cfg.burst_interval_s} onChange={(e) => setCfg({ ...cfg, burst_interval_s: Number(e.target.value) || 1 })} className="mono" style={{ width: '100%', padding: '0.38rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }} />
           </div>
         )}
 
         <div>
-          <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>CONCURRENCY</label>
-          <input type="number" min={1} max={50} value={cfg.concurrency} onChange={(e) => setCfg({ ...cfg, concurrency: Number(e.target.value) || 1 })} className="mono" style={{ width: '100%', padding: '0.38rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }} />
-        </div>
-
-        <div>
-          <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>TOTAL REQS</label>
+          <label style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Total Requests</label>
           <input type="number" min={0} max={10000} value={cfg.total_requests} onChange={(e) => setCfg({ ...cfg, total_requests: Math.max(0, Number(e.target.value) || 0) })} className="mono" style={{ width: '100%', padding: '0.38rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }} />
-        </div>
-
-        <div>
-          <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>BATCH SIZE</label>
-          <input type="number" min={1} max={100} value={cfg.batch_size} onChange={(e) => setCfg({ ...cfg, batch_size: Number(e.target.value) || 1 })} className="mono" style={{ width: '100%', padding: '0.38rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }} />
-        </div>
-
-        <div>
-          <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>MAX SEC</label>
-          <input type="number" min={1} max={300} value={cfg.duration_s} onChange={(e) => setCfg({ ...cfg, duration_s: Number(e.target.value) || 10 })} className="mono" style={{ width: '100%', padding: '0.38rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.75rem' }} />
         </div>
       </div>
 
-      {/* Headers + Controls */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', paddingTop: '0.35rem', borderTop: '1px solid var(--border-subtle)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap', flex: 1 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', cursor: 'pointer', color: 'var(--text-secondary)' }}>
-            <input type="checkbox" checked={cfg.respect_retry_after} onChange={(e) => setCfg({ ...cfg, respect_retry_after: e.target.checked })} />
-            <span>Respect Retry-After</span>
-          </label>
-          <input
-            type="text"
-            value={headersText}
-            onChange={(e) => setHeadersText(e.target.value)}
-            placeholder='Headers JSON: {"Authorization": "..."}'
-            className="mono"
-            style={{ flex: 1, minWidth: 160, padding: '0.25rem 0.45rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 4, color: 'var(--text-primary)', fontSize: '0.675rem' }}
-          />
+      {/* Collapsible Advanced Options */}
+      {showAdvanced && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '0.5rem', padding: '0.6rem', backgroundColor: 'var(--bg-surface)', borderRadius: 6, border: '1px solid var(--border-subtle)' }}>
+          <div>
+            <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Concurrency</label>
+            <input type="number" min={1} max={50} value={cfg.concurrency} onChange={(e) => setCfg({ ...cfg, concurrency: Number(e.target.value) || 1 })} className="mono" style={{ width: '100%', padding: '0.35rem 0.45rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.725rem' }} />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Records / Request</label>
+            <input type="number" min={1} max={100} value={cfg.batch_size} onChange={(e) => setCfg({ ...cfg, batch_size: Number(e.target.value) || 1 })} className="mono" style={{ width: '100%', padding: '0.35rem 0.45rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.725rem' }} />
+          </div>
+          <div>
+            <label style={{ fontSize: '0.625rem', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 3 }}>Max Seconds</label>
+            <input type="number" min={1} max={300} value={cfg.duration_s} onChange={(e) => setCfg({ ...cfg, duration_s: Number(e.target.value) || 10 })} className="mono" style={{ width: '100%', padding: '0.35rem 0.45rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 5, color: 'var(--text-primary)', fontSize: '0.725rem' }} />
+          </div>
+          <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginTop: 2 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', cursor: 'pointer', color: 'var(--text-secondary)' }}>
+              <input type="checkbox" checked={cfg.respect_retry_after} onChange={(e) => setCfg({ ...cfg, respect_retry_after: e.target.checked })} />
+              <span>Pause when 429 Retry-After received</span>
+            </label>
+            <input
+              type="text"
+              value={headersText}
+              onChange={(e) => setHeadersText(e.target.value)}
+              placeholder='Custom Headers JSON: {"Authorization": "..."}'
+              className="mono"
+              style={{ flex: 1, minWidth: 180, padding: '0.28rem 0.5rem', backgroundColor: 'var(--bg-input)', border: '1px solid var(--border-subtle)', borderRadius: 4, color: 'var(--text-primary)', fontSize: '0.7rem' }}
+            />
+          </div>
         </div>
+      )}
+
+      {/* Action Buttons Row */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', paddingTop: '0.35rem', borderTop: '1px solid var(--border-subtle)' }}>
+        <button type="button" className="bw-btn bw-btn-sm" onClick={() => setShowAdvanced(s => !s)} style={{ fontSize: '0.675rem' }}>
+          {showAdvanced ? 'Hide Advanced' : 'Advanced Options'}
+        </button>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           <button type="button" className="bw-btn bw-btn-sm" onClick={handleReset} disabled={!!status?.running}>
@@ -313,12 +320,12 @@ const PushJobCard: React.FC<PushJobCardProps> = ({
           {status?.running ? (
             <button type="button" className="bw-btn bw-btn-sm" onClick={handleStop} style={{ backgroundColor: 'var(--danger-bg)', borderColor: 'var(--danger-border)', color: 'var(--danger-text)', fontWeight: 800 }}>
               <Square size={11} fill="currentColor" />
-              <span>STOP</span>
+              <span>Stop</span>
             </button>
           ) : (
             <button type="button" className="bw-btn bw-btn-sm bw-btn-solid" onClick={handleStart} disabled={!backendOnline} style={{ fontWeight: 800 }}>
               <Play size={11} fill="currentColor" />
-              <span>START PUSH</span>
+              <span>Start Push</span>
             </button>
           )}
         </div>
@@ -824,9 +831,9 @@ export const OutgoingThrottleLab: React.FC<OutgoingThrottleLabProps> = ({
             <Send size={16} />
           </div>
           <div>
-            <div style={{ fontSize: '0.825rem', fontWeight: 800 }}>1. PUSH TO MY WEBSITE (PER-SOURCE LOAD TESTER)</div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-              Each selected datasource gets its own Target URL, RPS/Burst config, Start/Stop button, and 429 telemetry.
+            <div style={{ fontSize: '0.825rem', fontWeight: 800 }}>1. Send Traffic TO Your Website</div>
+            <div style={{ fontSize: '0.725rem', color: 'var(--text-secondary)' }}>
+              Send bursts or steady requests from here to your website API to test your rate limiter (429).
             </div>
           </div>
         </button>
@@ -850,9 +857,9 @@ export const OutgoingThrottleLab: React.FC<OutgoingThrottleLabProps> = ({
             <Sliders size={16} />
           </div>
           <div>
-            <div style={{ fontSize: '0.825rem', fontWeight: 800 }}>2. MOCKAPI &amp; STREAM SHAPER (PER-SOURCE 429 / DELAY)</div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-              Configure separate MockAPI rate limits, delays, bursts, and test URLs independently for each datasource.
+            <div style={{ fontSize: '0.825rem', fontWeight: 800 }}>2. Simulate Limits ON This MockAPI</div>
+            <div style={{ fontSize: '0.725rem', color: 'var(--text-secondary)' }}>
+              Add delays, bursts, or 429 limits when your website pulls data from this server.
             </div>
           </div>
         </button>

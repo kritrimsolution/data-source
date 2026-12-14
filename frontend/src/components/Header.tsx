@@ -16,20 +16,18 @@ import {
   ShieldAlert, 
   HeartPulse,
   Zap,
-  Clock,
   Layers,
   ChevronDown,
   Check,
   Keyboard,
   Globe,
-  Copy,
   ShoppingBag,
   Package,
   CreditCard,
   Send
 } from 'lucide-react';
 import type { StreamModeId, StreamStats, ThemeMode, ViewTab } from '../types';
-import { streamService, MODES_CONFIG, getExternalStreamUrl } from '../services/streamService';
+import { streamService, multiLaneService, MODES_CONFIG, getExternalStreamUrl } from '../services/streamService';
 
 interface HeaderProps {
   stats: StreamStats;
@@ -46,6 +44,7 @@ interface HeaderProps {
   showUrlBar?: boolean;
   onToggleUrlBar?: () => void;
   outboundRunning?: boolean;
+  anyLaneRunning?: boolean;
 }
 
 const ICON_MAP: Record<string, React.ReactNode> = {
@@ -76,15 +75,16 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenShortcuts,
   showUrlBar,
   onToggleUrlBar,
-  outboundRunning = false
+  outboundRunning = false,
+  anyLaneRunning = false
 }) => {
   const [isSourceMenuOpen, setIsSourceMenuOpen] = useState(false);
-  const [copiedUri, setCopiedUri] = useState(false);
   const [connectCopied, setConnectCopied] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   const activeModes = stats.modes && stats.modes.length > 0 ? stats.modes : [stats.mode];
   const isMulti = activeModes.length > 1;
+  const isLive = isMulti ? anyLaneRunning : !stats.isPaused;
   const externalFeedUrl = getExternalStreamUrl(activeModes, 'sse', stats.interval);
 
   const intervals = [
@@ -135,17 +135,26 @@ export const Header: React.FC<HeaderProps> = ({
     onSelectModes(next);
   };
 
-  const handleCopyExternalFeed = () => {
-    navigator.clipboard.writeText(externalFeedUrl);
-    setCopiedUri(true);
-    setTimeout(() => setCopiedUri(false), 1800);
-  };
-
   const handleConnectClick = () => {
     navigator.clipboard.writeText(externalFeedUrl);
     setConnectCopied(true);
     setTimeout(() => setConnectCopied(false), 2200);
     onOpenExternalModal();
+  };
+
+  const handleMasterToggle = () => {
+    if (isMulti) {
+      if (anyLaneRunning) multiLaneService.pauseAll(activeModes);
+      else multiLaneService.startAll(activeModes);
+    } else {
+      if (stats.isPaused) streamService.start();
+      else streamService.stop();
+    }
+  };
+
+  const handleMasterClear = () => {
+    if (isMulti) multiLaneService.clearAll(activeModes);
+    onResetBuffer();
   };
 
 
@@ -190,129 +199,114 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
             <div>
               <div style={{ 
-                fontSize: '0.875rem', 
+                fontSize: '0.9rem', 
                 fontWeight: 800, 
-                letterSpacing: '0.04em', 
-                textTransform: 'uppercase',
+                letterSpacing: '0.03em',
                 display: 'flex', 
                 alignItems: 'center', 
                 gap: '0.45rem' 
               }}>
-                DATA_SOURCE
-                <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>//</span>
-                <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', fontWeight: 600 }}>TELEMETRY HUB</span>
+                MockAPI Streamer
               </div>
             </div>
           </div>
 
           {/* Status Badge */}
-          <div className={`bw-badge ${stats.isPaused ? 'bw-badge-outline' : 'bw-badge-live'}`}>
-            {stats.isPaused ? (
+          <div className={`bw-badge ${!isLive ? 'bw-badge-outline' : 'bw-badge-live'}`}>
+            {!isLive ? (
               <span style={{ width: 7, height: 7, backgroundColor: 'var(--text-muted)', borderRadius: '50%', display: 'inline-block' }} />
             ) : (
               <span className="live-dot" />
             )}
-            <span style={{ fontWeight: 700 }}>{stats.isPaused ? 'STANDBY' : 'STREAMING'}</span>
+            <span style={{ fontWeight: 700 }}>{isLive ? 'LIVE' : 'PAUSED'}</span>
             <span style={{ color: 'var(--text-muted)' }}>|</span>
-            <span className="mono">{stats.totalRecords.toLocaleString()} REC</span>
+            <span className="mono">{stats.totalRecords.toLocaleString()} rows</span>
           </div>
 
           <div className="bw-badge bw-badge-outline mono" style={{ fontSize: '0.675rem' }}>
-            {stats.backendOnline ? 'PYTHON BACKEND' : 'BROWSER SIM'}
+            {stats.backendOnline ? 'Backend Connected' : 'Browser Demo'}
           </div>
         </div>
 
         {/* Master Playback & Speed Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {/* Primary Start / Stop Button */}
           <button 
-            className={`bw-btn ${stats.isPaused ? 'bw-btn-solid' : ''}`}
-            onClick={() => stats.isPaused ? streamService.start() : streamService.stop()}
-            title={stats.isPaused ? 'Start Live Ingestion (Space)' : 'Pause Live Stream (Space)'}
+            className={`bw-btn ${!isLive ? 'bw-btn-solid' : ''}`}
+            onClick={handleMasterToggle}
+            title={!isLive ? 'Start Live Stream (Space)' : 'Pause Live Stream (Space)'}
             style={{ 
               padding: '0.4rem 0.95rem', 
               fontSize: '0.8rem', 
               fontWeight: 700,
-              minWidth: 125
+              minWidth: 120
             }}
           >
-            {stats.isPaused ? <Play size={13} fill="currentColor" /> : <Pause size={13} fill="currentColor" />}
-            <span>{stats.isPaused ? 'START STREAM' : 'PAUSE'}</span>
+            {!isLive ? <Play size={13} fill="currentColor" /> : <Pause size={13} fill="currentColor" />}
+            <span>{!isLive ? (isMulti ? 'Start All' : 'Start') : (isMulti ? 'Pause All' : 'Pause')}</span>
           </button>
 
-          {/* Step 1 record */}
-          <button 
-            className="bw-btn bw-btn-icon"
-            onClick={() => streamService.step()}
-            title="Step 1 Ingestion Tick"
-          >
-            <StepForward size={14} />
-          </button>
+          {!isMulti && (
+            <button 
+              className="bw-btn bw-btn-sm"
+              onClick={() => streamService.step()}
+              title="Generate 1 record"
+            >
+              <StepForward size={13} />
+              <span>Step</span>
+            </button>
+          )}
 
-          {/* Reset buffer */}
           <button 
             className="bw-btn bw-btn-icon"
-            onClick={onResetBuffer}
-            title="Reset In-Memory Buffer & Telemetry Counters"
+            onClick={handleMasterClear}
+            title="Clear all records"
           >
             <RotateCcw size={14} />
           </button>
 
-          {/* Speed Interval Selector */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginLeft: '0.25rem' }}>
-            <span style={{ fontSize: '0.675rem', color: 'var(--text-muted)', fontWeight: 600 }}>SPEED:</span>
-            <div className="tab-group">
-              {intervals.map(i => (
-                <button
-                  key={i.label}
-                  className={`tab-btn ${Math.abs(stats.interval - i.value) < 0.01 ? 'active' : ''}`}
-                  style={{ padding: '0.2rem 0.45rem', fontSize: '0.675rem' }}
-                  onClick={() => streamService.setInterval(i.value)}
-                >
-                  {i.label}
-                </button>
-              ))}
+          {!isMulti && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginLeft: '0.25rem' }}>
+              <span style={{ fontSize: '0.675rem', color: 'var(--text-muted)', fontWeight: 600 }}>Speed:</span>
+              <div className="tab-group">
+                {intervals.map(i => (
+                  <button
+                    key={i.label}
+                    className={`tab-btn ${Math.abs(stats.interval - i.value) < 0.01 ? 'active' : ''}`}
+                    style={{ padding: '0.2rem 0.45rem', fontSize: '0.675rem' }}
+                    onClick={() => streamService.setInterval(i.value)}
+                  >
+                    {i.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Telemetry Chips & System Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {/* Telemetry Chips */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <div className="telemetry-chip" title="Real-time Ingestion Throughput">
+            <div className="telemetry-chip" title="Records per second">
               <Zap size={11} style={{ color: 'var(--text-secondary)' }} />
               <span className="mono" style={{ fontWeight: 700 }}>{stats.recordsPerSec.toFixed(1)}</span>
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.65rem' }}>rps</span>
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.65rem' }}>/s</span>
             </div>
 
-            <div className={`telemetry-chip ${stats.anomaliesDetected > 0 ? 'bw-badge-danger' : ''}`} title="Anomalies Ingested">
+            <div className={`telemetry-chip ${stats.anomaliesDetected > 0 ? 'bw-badge-danger' : ''}`} title="Alerts detected">
               <ShieldAlert size={11} style={{ color: stats.anomaliesDetected > 0 ? 'var(--danger-text)' : 'var(--text-muted)' }} />
               <span className="mono" style={{ fontWeight: 700 }}>{stats.anomaliesDetected}</span>
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.65rem' }}>anom</span>
-            </div>
-
-            <div className="telemetry-chip" title="Ingestion Latency">
-              <Clock size={11} style={{ color: 'var(--text-secondary)' }} />
-              <span className="mono" style={{ fontWeight: 700 }}>{stats.latencyMs}</span>
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.65rem' }}>ms</span>
-            </div>
-
-            <div className="telemetry-chip" title="In-Memory Buffer Retention">
-              <Layers size={11} style={{ color: 'var(--text-secondary)' }} />
-              <span className="mono" style={{ fontWeight: 700 }}>{stats.bufferSize}</span>
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.65rem' }}>/500</span>
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.65rem' }}>alerts</span>
             </div>
           </div>
 
-          <div style={{ width: 1, height: 18, backgroundColor: 'var(--border-subtle)', margin: '0 0.2rem' }} />
+          <div style={{ width: 1, height: 18, backgroundColor: 'var(--border-subtle)', margin: '0 0.15rem' }} />
 
-          {/* Export Dropdown Buttons */}
+          {/* Export Buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
             <button 
               className="bw-btn bw-btn-sm"
               onClick={() => onExport('csv')}
-              title="Download CSV Snapshot"
+              title="Download CSV"
               style={{ fontSize: '0.7rem', padding: '0.25rem 0.55rem' }}
             >
               <Download size={11} />
@@ -321,7 +315,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button 
               className="bw-btn bw-btn-sm"
               onClick={() => onExport('json')}
-              title="Download JSON Snapshot"
+              title="Download JSON"
               style={{ fontSize: '0.7rem', padding: '0.25rem 0.55rem' }}
             >
               <Download size={11} />
@@ -329,20 +323,19 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Connect to Website (Copies Link + Opens Modal) */}
           <button
-            className={`bw-btn bw-btn-sm ${connectCopied ? 'bw-btn-solid' : 'bw-btn-solid'}`}
+            className="bw-btn bw-btn-sm bw-btn-solid"
             onClick={handleConnectClick}
-            title="Click to copy live data stream link for other websites & open guide"
+            title="Get API / Stream URLs & Code Snippets"
             style={{ 
               fontSize: '0.725rem', 
-              padding: '0.25rem 0.75rem', 
+              padding: '0.25rem 0.7rem', 
               gap: '0.35rem',
               fontWeight: 700
             }}
           >
             {connectCopied ? <Check size={12} /> : <Share2 size={12} />}
-            <span>{connectCopied ? 'LINK COPIED!' : 'CONNECT'}</span>
+            <span>{connectCopied ? 'Copied!' : 'API URLs'}</span>
           </button>
 
           {/* Shortcuts Guide Button */}
@@ -562,57 +555,36 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* Quick Active External Feed URL Pill */}
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.45rem',
-            padding: '0.25rem 0.65rem',
-            backgroundColor: 'var(--bg-input)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 6,
-            fontSize: '0.725rem'
-          }}>
-            <Globe size={12} style={{ color: 'var(--text-muted)' }} />
-            <span style={{ fontSize: '0.675rem', fontWeight: 700, color: 'var(--text-muted)' }}>FEED URL:</span>
-            <span className="mono" style={{ color: 'var(--text-primary)', maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
-              {externalFeedUrl}
-            </span>
+          {/* Custom URL Bar Toggle */}
+          {onToggleUrlBar && (
             <button
-              onClick={handleCopyExternalFeed}
-              className={`bw-btn bw-btn-sm ${copiedUri ? 'bw-btn-solid' : ''}`}
-              style={{ padding: '0.15rem 0.5rem', fontSize: '0.675rem', gap: 3, fontWeight: 700 }}
-              title="Copy live data stream URL to paste in your other website"
+              onClick={onToggleUrlBar}
+              className={`bw-btn bw-btn-sm ${showUrlBar ? 'bw-btn-solid' : ''}`}
+              style={{ fontSize: '0.725rem', padding: '0.28rem 0.65rem' }}
+              title="Connect a custom external URL or preset"
             >
-              {copiedUri ? <Check size={11} /> : <Copy size={11} />}
-              <span>{copiedUri ? 'COPIED!' : 'COPY'}</span>
+              <Globe size={12} />
+              <span>{showUrlBar ? 'Hide Custom URL' : 'Custom URL'}</span>
             </button>
-            {onToggleUrlBar && (
-              <button
-                onClick={onToggleUrlBar}
-                className="bw-btn bw-btn-sm"
-                style={{ 
-                  fontSize: '0.625rem', 
-                  padding: '0.1rem 0.45rem', 
-                  backgroundColor: showUrlBar ? 'var(--accent-solid)' : 'transparent',
-                  color: showUrlBar ? 'var(--accent-inverted)' : 'var(--text-secondary)',
-                  border: '1px solid var(--border-subtle)'
-                }}
-                title="Toggle Custom URL & Presets Connection Bar"
-              >
-                {showUrlBar ? 'HIDE' : 'CONFIG'}
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
-        {/* Right: Navigation Tabs */}
+        {/* Right: Simple Navigation Tabs */}
         <div className="tab-group" style={{ flexWrap: 'wrap' }}>
-          {(['dashboard', 'outgoing', 'table', 'anomalies', 'profiler', 'terminal'] as ViewTab[]).map(tab => {
+          {(['dashboard', 'table', 'outgoing', 'anomalies', 'profiler', 'terminal'] as ViewTab[]).map(tab => {
             const isActive = activeTab === tab;
             const isAnomalyTab = tab === 'anomalies';
             const isOutgoingTab = tab === 'outgoing';
             const count = isAnomalyTab ? stats.anomaliesDetected : null;
+
+            const labelMap: Record<ViewTab, string> = {
+              dashboard: 'Dashboard',
+              table: 'Full Table',
+              outgoing: 'Rate Limit & Throttle',
+              anomalies: 'Anomalies',
+              profiler: 'Schema',
+              terminal: 'Raw Logs',
+            };
 
             return (
               <button
@@ -621,13 +593,7 @@ export const Header: React.FC<HeaderProps> = ({
                 onClick={() => onSelectTab(tab)}
               >
                 {isOutgoingTab && <Send size={11} />}
-                <span>
-                  {tab === 'table'
-                    ? 'STREAM LEDGER'
-                    : tab === 'outgoing'
-                    ? 'OUTGOING & THROTTLE'
-                    : tab.toUpperCase()}
-                </span>
+                <span>{labelMap[tab]}</span>
                 {isOutgoingTab && outboundRunning && <span className="live-dot" style={{ marginLeft: 2 }} />}
                 {count !== null && count > 0 && (
                   <span className="bw-badge bw-badge-danger" style={{ fontSize: '0.6rem', padding: '0.05rem 0.35rem', marginLeft: 3 }}>
