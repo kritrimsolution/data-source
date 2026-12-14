@@ -132,7 +132,7 @@ MODES_METADATA = [
 ]
 
 # In-memory rolling buffer for snapshots & per-lane live stream buffers
-MEMORY_BUFFER_SIZE = 500
+MEMORY_BUFFER_SIZE = 5000
 recent_records: List[Dict[str, Any]] = []
 lane_buffers: Dict[str, List[Dict[str, Any]]] = {}
 lane_active: Dict[str, bool] = {}
@@ -208,7 +208,7 @@ def _filter_lane_records(selected_modes: List[str], since_ts: Optional[float], l
     if since_ts is not None:
         combined = [r for r in combined if float(r.get("_timestamp") or 0) >= since_ts]
     combined.sort(key=lambda r: float(r.get("_timestamp") or 0))
-    return combined[-limit:]
+    return combined if limit <= 0 else combined[-limit:]
 global_stats = {
     "total_records": 0,
     "anomalies_detected": 0,
@@ -1130,7 +1130,7 @@ async def control_lane(mode_id: str, payload: Dict[str, Any] = Body(...)):
 async def mock_api_endpoint(
     request: Request,
     modes_spec: str,
-    count: int = Query(default=10, ge=1, le=200),
+    count: int = Query(default=10, ge=0, le=10000),
     grouped: bool = Query(default=False),
     since: Optional[str] = Query(default=None),
     synthetic: bool = Query(default=False),
@@ -1143,7 +1143,7 @@ async def mock_api_endpoint(
     """
     REST endpoint for single or multi-source feeds.
     Returns real buffered records produced by active/stepped lanes (0 rows when paused & empty),
-    supporting `since` start-point filtering, or stateless sample rows when `synthetic=true`.
+    supporting `since` start-point filtering, or fresh timestamped test rows when `synthetic=true`.
     """
     selected = parse_modes(modes_spec)
     mode_key = selected[0] if len(selected) == 1 else None
@@ -1161,23 +1161,40 @@ async def mock_api_endpoint(
     await apply_throttle_delay(shaping["delay_ms"], shaping["jitter_ms"])
 
     since_ts = _parse_since_ts(since or request.headers.get("x-since-timestamp"))
+    any_active = any(lane_active.get(m, False) for m in selected)
+    buffered_total = sum(len(lane_buffers.get(m, [])) for m in selected)
+    synth_count = count if count > 0 else 10
 
     if grouped:
         sources: Dict[str, List[Dict[str, Any]]] = {}
         for m in selected:
             recs = _filter_lane_records([m], since_ts, count)
             if not recs and synthetic:
-                recs = [_normalize_record(m, r) for r in await _sample_records([m], count=count)]
+                recs = [_normalize_record(m, {**r, "_timestamp": time.time(), "timestamp": datetime.now(timezone.utc).isoformat()}) for r in await _sample_records([m], count=synth_count)]
             sources[m] = recs
-        return JSONResponse({"modes": selected, "count_per_source": count, "sources": sources})
+        return JSONResponse({
+            "modes": selected,
+            "count_per_source": count,
+            "active": any_active,
+            "paused": not any_active,
+            "buffered_total": buffered_total,
+            "sources": sources,
+        })
 
     records = _filter_lane_records(selected, since_ts, count)
     if not records and synthetic:
-        records = [_normalize_record(r.get("_source_mode", selected[0]), r) for r in await _sample_records(selected, count=count)]
+        now_ts = time.time()
+        now_iso = datetime.fromtimestamp(now_ts, tz=timezone.utc).isoformat()
+        records = [
+            _normalize_record(r.get("_source_mode", selected[0]), {**r, "_timestamp": now_ts, "timestamp": now_iso})
+            for r in await _sample_records(selected, count=synth_count)
+        ]
     return JSONResponse({
         "modes": selected,
         "count": len(records),
-        "active": any(lane_active.get(m, False) for m in selected),
+        "active": any_active,
+        "paused": not any_active,
+        "buffered_total": buffered_total,
         "records": records,
     })
 

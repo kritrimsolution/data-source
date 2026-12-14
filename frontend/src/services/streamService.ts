@@ -1247,6 +1247,7 @@ export interface ExternalUrlOptions {
   jitterMs?: number;
   rateLimitRpm?: number;
   failRatePct?: number;
+  synthetic?: boolean;
 }
 
 export function getExternalStreamUrl(
@@ -1273,6 +1274,7 @@ export function getExternalStreamUrl(
     if (opts.jitterMs && opts.jitterMs > 0) params.set('jitter_ms', String(opts.jitterMs));
     if (opts.rateLimitRpm && opts.rateLimitRpm > 0) params.set('rate_limit_rpm', String(opts.rateLimitRpm));
     if (opts.failRatePct && opts.failRatePct > 0) params.set('fail_rate_pct', String(opts.failRatePct));
+    if (opts.synthetic) params.set('synthetic', 'true');
     return `${httpBase}/api/mock/${joined}?${params.toString()}`;
   }
 
@@ -1285,6 +1287,7 @@ export function getExternalStreamUrl(
   if (opts.burstSize && opts.burstSize > 1) params.set('burst_size', String(opts.burstSize));
   if (opts.delayMs && opts.delayMs > 0) params.set('delay_ms', String(opts.delayMs));
   if (opts.jitterMs && opts.jitterMs > 0) params.set('jitter_ms', String(opts.jitterMs));
+  if (protocol === 'sse' && opts.synthetic) params.set('auto_start', 'true');
 
   if (protocol === 'sse') {
     return `${httpBase}/api/stream/sse?${params.toString()}`;

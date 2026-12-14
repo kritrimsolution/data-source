@@ -437,6 +437,7 @@ const PullShaperCard: React.FC<PullShaperCardProps> = ({
   const [shaper, setShaper] = useState<OutgoingShaperConfig>(initialShaper);
   const [protocol, setProtocol] = useState<'rest' | 'sse' | 'ws'>('rest');
   const [restCount, setRestCount] = useState<number>(5);
+  const [emitWhenPaused, setEmitWhenPaused] = useState<boolean>(true);
   const [copied, setCopied] = useState<boolean>(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [testing, setTesting] = useState<boolean>(false);
@@ -470,8 +471,9 @@ const PullShaperCard: React.FC<PullShaperCardProps> = ({
       jitterMs: shaper.jitter_ms,
       rateLimitRpm: shaper.rate_limit_rpm,
       failRatePct: shaper.fail_rate_pct,
+      synthetic: emitWhenPaused,
     });
-  }, [mode, protocol, shaper, restCount]);
+  }, [mode, protocol, shaper, restCount, emitWhenPaused]);
 
   const applyProfile = async (profile: 'normal' | 'burst' | 'throttle' | 'ratelimit' | 'chaos') => {
     let next: OutgoingShaperConfig;
@@ -628,6 +630,11 @@ const PullShaperCard: React.FC<PullShaperCardProps> = ({
       </div>
 
       {/* URL & Actions */}
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.675rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+        <input type="checkbox" checked={emitWhenPaused} onChange={(e) => setEmitWhenPaused(e.target.checked)} />
+        <span>Emit fresh test records even when Dashboard lane is paused (recommended for throttle/429 tests)</span>
+      </label>
+
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
         <Globe size={13} style={{ color: 'var(--text-muted)' }} />
         <input
