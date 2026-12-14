@@ -113,6 +113,13 @@ const DatasourceLaneCard: React.FC<LaneProps> = ({
   // Independent stream connection per lane
   useEffect(() => {
     stopConnections();
+    if (backendOnline) {
+      fetch(`${getApiBaseUrl()}/api/lanes/${encodeURIComponent(mode)}/control`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: isPaused ? 'pause' : 'start' }),
+      }).catch(() => {});
+    }
     if (isPaused) return;
 
     if (backendOnline) {

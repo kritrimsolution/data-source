@@ -137,6 +137,7 @@ recent_records: List[Dict[str, Any]] = []
 lane_buffers: Dict[str, List[Dict[str, Any]]] = {}
 lane_active: Dict[str, bool] = {}
 lane_seq_counters: Dict[str, int] = {}
+lane_sse_subscribers: Dict[str, Set[asyncio.Queue]] = {}
 
 
 def _normalize_record(mode_id: str, rec: Dict[str, Any]) -> Dict[str, Any]:
@@ -169,6 +170,12 @@ def _record_lane_event(mode_id: str, rec: Dict[str, Any]) -> Dict[str, Any]:
     recent_records.append(normalized)
     if len(recent_records) > MEMORY_BUFFER_SIZE:
         del recent_records[:-MEMORY_BUFFER_SIZE]
+
+    for q in list(lane_sse_subscribers.get(mode_id, set())):
+        try:
+            q.put_nowait(normalized)
+        except asyncio.QueueFull:
+            pass
     return normalized
 
 
@@ -1221,10 +1228,12 @@ async def stream_sse_endpoint(
     delay_ms: Optional[int] = Query(default=None, ge=0, le=10000),
     jitter_ms: Optional[int] = Query(default=None, ge=0, le=5000),
     apply_shaper: bool = Query(default=True),
+    auto_start: bool = Query(default=False),
 ):
     """
     Server-Sent Events (SSE) live data stream endpoint.
-    Supports single (`mode=`) or multiple (`modes=a,b,c`) datasources, bursts, and throttle jitter.
+    By default mirrors live lane activity (paused lanes emit 0 data rows until START or STEP is triggered).
+    Pass `auto_start=true` for standalone continuous generation without UI lane activation.
     """
     selected = resolve_modes(mode, modes)
     mode_key = selected[0] if len(selected) == 1 else None
@@ -1243,6 +1252,30 @@ async def stream_sse_endpoint(
     eff_jitter = shaping["jitter_ms"]
 
     async def event_generator():
+        if not auto_start:
+            q: asyncio.Queue = asyncio.Queue(maxsize=500)
+            for m in selected:
+                lane_sse_subscribers.setdefault(m, set()).add(q)
+            try:
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        rec = await asyncio.wait_for(q.get(), timeout=3.0)
+                        await apply_throttle_delay(eff_delay, eff_jitter)
+                        yield f"data: {json.dumps(rec)}\n\n"
+                    except asyncio.TimeoutError:
+                        # Keep connection open cleanly while lane is paused or idle without emitting fake rows
+                        yield ": keepalive\n\n"
+            except asyncio.CancelledError:
+                pass
+            finally:
+                for m in selected:
+                    subs = lane_sse_subscribers.get(m)
+                    if subs:
+                        subs.discard(q)
+            return
+
         if eff_burst > 1:
             gens = {m: get_generator(m, interval=0.0) for m in selected}
             seq = 0
