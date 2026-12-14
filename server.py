@@ -10,6 +10,7 @@ import random
 import time
 from collections import deque
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Set, Optional
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, Body, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -130,9 +131,77 @@ MODES_METADATA = [
     },
 ]
 
-# In-memory rolling buffer for snapshots
+# In-memory rolling buffer for snapshots & per-lane live stream buffers
 MEMORY_BUFFER_SIZE = 500
 recent_records: List[Dict[str, Any]] = []
+lane_buffers: Dict[str, List[Dict[str, Any]]] = {}
+lane_active: Dict[str, bool] = {}
+lane_seq_counters: Dict[str, int] = {}
+
+
+def _normalize_record(mode_id: str, rec: Dict[str, Any]) -> Dict[str, Any]:
+    """Attach standard ISO `timestamp` alongside `_timestamp` and `_source_mode`."""
+    out = dict(rec)
+    ts = out.get("_timestamp")
+    try:
+        ts_num = float(ts) if ts is not None else time.time()
+    except (TypeError, ValueError):
+        ts_num = time.time()
+    out["_timestamp"] = ts_num
+    if not out.get("timestamp"):
+        out["timestamp"] = datetime.fromtimestamp(ts_num, tz=timezone.utc).isoformat()
+    out["_source_mode"] = out.get("_source_mode", mode_id)
+    return out
+
+
+def _record_lane_event(mode_id: str, rec: Dict[str, Any]) -> Dict[str, Any]:
+    """Append a live generated record into per-lane and global rolling buffers."""
+    lane_seq_counters[mode_id] = lane_seq_counters.get(mode_id, 0) + 1
+    normalized = _normalize_record(mode_id, rec)
+    if normalized.get("_record_id") is None:
+        normalized["_record_id"] = lane_seq_counters[mode_id]
+
+    buf = lane_buffers.setdefault(mode_id, [])
+    buf.append(normalized)
+    if len(buf) > MEMORY_BUFFER_SIZE:
+        del buf[:-MEMORY_BUFFER_SIZE]
+
+    recent_records.append(normalized)
+    if len(recent_records) > MEMORY_BUFFER_SIZE:
+        del recent_records[:-MEMORY_BUFFER_SIZE]
+    return normalized
+
+
+def _parse_since_ts(since_raw: Optional[str]) -> Optional[float]:
+    if not since_raw or not str(since_raw).strip():
+        return None
+    s = str(since_raw).strip()
+    try:
+        num = float(s)
+        return num / 1000.0 if num > 100_000_000_000 else num
+    except ValueError:
+        pass
+    try:
+        iso = s[:-1] + "+00:00" if s.endswith("Z") else s
+        dt = datetime.fromisoformat(iso)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def _filter_lane_records(selected_modes: List[str], since_ts: Optional[float], limit: int) -> List[Dict[str, Any]]:
+    combined: List[Dict[str, Any]] = []
+    for m in selected_modes:
+        if m in lane_buffers:
+            combined.extend(lane_buffers[m])
+        else:
+            combined.extend([r for r in recent_records if r.get("_source_mode") == m])
+    if since_ts is not None:
+        combined = [r for r in combined if float(r.get("_timestamp") or 0) >= since_ts]
+    combined.sort(key=lambda r: float(r.get("_timestamp") or 0))
+    return combined[-limit:]
 global_stats = {
     "total_records": 0,
     "anomalies_detected": 0,
@@ -905,9 +974,12 @@ async def get_status():
 
 @app.get("/api/snapshot")
 async def get_snapshot(
+    request: Request,
     limit: int = Query(default=100, ge=1, le=500),
     mode: Optional[str] = Query(default=None),
     modes: Optional[str] = Query(default=None),
+    since: Optional[str] = Query(default=None),
+    synthetic: bool = Query(default=False),
     delay_ms: Optional[int] = Query(default=None, ge=0, le=10000),
     jitter_ms: Optional[int] = Query(default=None, ge=0, le=5000),
     rate_limit_rpm: Optional[int] = Query(default=None, ge=0, le=10000),
@@ -926,27 +998,25 @@ async def get_snapshot(
         return limited
     await apply_throttle_delay(shaping["delay_ms"], shaping["jitter_ms"])
 
+    since_ts = _parse_since_ts(since or request.headers.get("x-since-timestamp"))
+
     if mode or modes:
         selected = resolve_modes(mode, modes)
-        filtered = [r for r in recent_records if r.get("_source_mode") in selected]
-        if not filtered:
-            # Generate fresh records if buffer doesn't have these modes yet
-            records = await _sample_records(selected, count=min(limit, 50))
-            return JSONResponse({
-                "count": len(records),
-                "mode": ",".join(selected),
-                "modes": selected,
-                "records": records,
-            })
-        sliced = filtered[-limit:]
+        sliced = _filter_lane_records(selected, since_ts, limit)
+        if not sliced and synthetic:
+            sliced = [_normalize_record(r.get("_source_mode", selected[0]), r) for r in await _sample_records(selected, count=min(limit, 50))]
         return JSONResponse({
             "count": len(sliced),
             "mode": ",".join(selected),
             "modes": selected,
+            "active": any(lane_active.get(m, False) for m in selected),
             "records": sliced,
         })
 
-    sliced = recent_records[-limit:]
+    base_records = recent_records
+    if since_ts is not None:
+        base_records = [r for r in base_records if float(r.get("_timestamp") or 0) >= since_ts]
+    sliced = base_records[-limit:]
     return JSONResponse({
         "count": len(sliced),
         "mode": stream_worker.mode,
@@ -1010,27 +1080,53 @@ async def get_latest_record(
     if grouped:
         sources: Dict[str, List[Dict[str, Any]]] = {}
         for m in selected:
-            sources[m] = await _sample_records([m], count=count)
+            sampled = await _sample_records([m], count=count)
+            sources[m] = [_record_lane_event(m, r) for r in sampled]
         return JSONResponse({"modes": selected, "count_per_source": count, "sources": sources})
 
     if count == 1 and len(selected) == 1:
         records = await _sample_records(selected, count=1)
-        return JSONResponse(records[0])
+        stored = _record_lane_event(selected[0], records[0])
+        return JSONResponse(stored)
 
     total = count if (count > 1 or len(selected) == 1) else len(selected)
     records = await _sample_records(selected, count=total)
+    stored_records = [_record_lane_event(r.get("_source_mode", selected[0]), r) for r in records]
     return JSONResponse({
         "modes": selected,
-        "count": len(records),
-        "records": records,
+        "count": len(stored_records),
+        "records": stored_records,
+    })
+
+
+@app.post("/api/lanes/{mode_id}/control")
+async def control_lane(mode_id: str, payload: Dict[str, Any] = Body(...)):
+    """Sync MultiSourceLanes UI controls (start/pause/clear/step) with server lane buffers."""
+    action = str(payload.get("action") or "").lower()
+    if action == "start":
+        lane_active[mode_id] = True
+    elif action == "pause":
+        lane_active[mode_id] = False
+    elif action == "clear":
+        lane_buffers[mode_id] = []
+        lane_seq_counters[mode_id] = 0
+        recent_records[:] = [r for r in recent_records if r.get("_source_mode") != mode_id]
+    return JSONResponse({
+        "status": "ok",
+        "mode": mode_id,
+        "active": lane_active.get(mode_id, False),
+        "buffered": len(lane_buffers.get(mode_id, [])),
     })
 
 
 @app.get("/api/mock/{modes_spec}")
 async def mock_api_endpoint(
+    request: Request,
     modes_spec: str,
     count: int = Query(default=10, ge=1, le=200),
     grouped: bool = Query(default=False),
+    since: Optional[str] = Query(default=None),
+    synthetic: bool = Query(default=False),
     delay_ms: Optional[int] = Query(default=None, ge=0, le=10000),
     jitter_ms: Optional[int] = Query(default=None, ge=0, le=5000),
     rate_limit_rpm: Optional[int] = Query(default=None, ge=0, le=10000),
@@ -1038,9 +1134,9 @@ async def mock_api_endpoint(
     apply_shaper: bool = Query(default=True),
 ):
     """
-    MockAPI-compatible REST endpoint supporting single or multi-source paths:
-      GET /api/mock/shopify_orders?count=10
-      GET /api/mock/shopify_orders,shopify_inventory?count=20&grouped=true&rate_limit_rpm=30
+    REST endpoint for single or multi-source feeds.
+    Returns real buffered records produced by active/stepped lanes (0 rows when paused & empty),
+    supporting `since` start-point filtering, or stateless sample rows when `synthetic=true`.
     """
     selected = parse_modes(modes_spec)
     mode_key = selected[0] if len(selected) == 1 else None
@@ -1056,16 +1152,25 @@ async def mock_api_endpoint(
     if limited is not None:
         return limited
     await apply_throttle_delay(shaping["delay_ms"], shaping["jitter_ms"])
+
+    since_ts = _parse_since_ts(since or request.headers.get("x-since-timestamp"))
+
     if grouped:
         sources: Dict[str, List[Dict[str, Any]]] = {}
         for m in selected:
-            sources[m] = await _sample_records([m], count=count)
+            recs = _filter_lane_records([m], since_ts, count)
+            if not recs and synthetic:
+                recs = [_normalize_record(m, r) for r in await _sample_records([m], count=count)]
+            sources[m] = recs
         return JSONResponse({"modes": selected, "count_per_source": count, "sources": sources})
 
-    records = await _sample_records(selected, count=count)
+    records = _filter_lane_records(selected, since_ts, count)
+    if not records and synthetic:
+        records = [_normalize_record(r.get("_source_mode", selected[0]), r) for r in await _sample_records(selected, count=count)]
     return JSONResponse({
         "modes": selected,
         "count": len(records),
+        "active": any(lane_active.get(m, False) for m in selected),
         "records": records,
     })
 
@@ -1154,6 +1259,7 @@ async def stream_sse_endpoint(
                         seq += 1
                         rec["_record_id"] = seq
                         rec["_source_mode"] = rec.get("_source_mode", m)
+                        rec = _normalize_record(rec["_source_mode"], rec)
                         yield f"data: {json.dumps(rec)}\n\n"
                     await asyncio.sleep(gen_interval)
             except asyncio.CancelledError:
@@ -1173,6 +1279,7 @@ async def stream_sse_endpoint(
                     if await request.is_disconnected():
                         break
                     await apply_throttle_delay(eff_delay, eff_jitter)
+                    record = _normalize_record(record.get("_source_mode", selected[0]), record)
                     yield f"data: {json.dumps(record)}\n\n"
             except asyncio.CancelledError:
                 pass
@@ -1507,6 +1614,8 @@ async def websocket_feed_endpoint(
     eff_delay = shaping["delay_ms"]
     eff_jitter = shaping["jitter_ms"]
 
+    for m in selected:
+        lane_active[m] = True
     try:
         if eff_burst > 1:
             gens = {m: get_generator(m, interval=0.0) for m in selected}
@@ -1520,11 +1629,12 @@ async def websocket_feed_endpoint(
                         seq += 1
                         rec["_record_id"] = seq
                         rec["_source_mode"] = rec.get("_source_mode", m)
+                        stored = _record_lane_event(rec["_source_mode"], rec)
                         await websocket.send_text(json.dumps({
                             "type": "record",
-                            "mode": rec["_source_mode"],
+                            "mode": stored["_source_mode"],
                             "modes": selected,
-                            "data": rec,
+                            "data": stored,
                         }))
                     await asyncio.sleep(sec)
             finally:
@@ -1539,16 +1649,21 @@ async def websocket_feed_endpoint(
             gen = get_generator(mode_spec, interval=sec)
             async for record in gen:
                 await apply_throttle_delay(eff_delay, eff_jitter)
+                rec_mode = record.get("_source_mode", selected[0])
+                stored = _record_lane_event(rec_mode, record)
                 await websocket.send_text(json.dumps({
                     "type": "record",
-                    "mode": record.get("_source_mode", mode_spec),
+                    "mode": stored["_source_mode"],
                     "modes": selected,
-                    "data": record,
+                    "data": stored,
                 }))
     except (WebSocketDisconnect, asyncio.CancelledError):
         pass
     except Exception as e:
         logger.error(f"WebSocket feed error for modes '{mode_spec}': {e}")
+    finally:
+        for m in selected:
+            lane_active[m] = False
 
 # Mount static files from compiled React frontend if frontend/dist exists
 frontend_dist = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend", "dist")

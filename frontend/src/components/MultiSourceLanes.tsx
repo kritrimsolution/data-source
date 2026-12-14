@@ -100,8 +100,15 @@ const DatasourceLaneCard: React.FC<LaneProps> = ({
       setRecords([]);
       setTotalCount(0);
       setAnomalyCount(0);
+      if (backendOnline) {
+        fetch(`${getApiBaseUrl()}/api/lanes/${encodeURIComponent(mode)}/control`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'clear' }),
+        }).catch(() => {});
+      }
     }
-  }, [globalCommandSeq]);
+  }, [globalCommandSeq, backendOnline, mode]);
 
   // Independent stream connection per lane
   useEffect(() => {
@@ -157,6 +164,13 @@ const DatasourceLaneCard: React.FC<LaneProps> = ({
     setRecords([]);
     setTotalCount(0);
     setAnomalyCount(0);
+    if (backendOnline) {
+      fetch(`${getApiBaseUrl()}/api/lanes/${encodeURIComponent(mode)}/control`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'clear' }),
+      }).catch(() => {});
+    }
   };
 
   const handleCopyUrl = () => {
